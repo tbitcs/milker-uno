@@ -1,4 +1,4 @@
-# Stroker UNO R4 Firmware
+# MILKER-UNO Firmware
 
 Firmware for the Arduino UNO R4 WiFi that drives the stroker interface
 through the official **Arduino Motor Shield** (L298P) stacked on the UNO:
@@ -114,10 +114,10 @@ One custom service; all multi-byte integers are little-endian.
 | ---- | ---- | ---------- |
 | Service | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7201` | — |
 | CAPS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7202` | Read |
-| PUMP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203` | Write (no response) |
-| VALVE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204` | Write (no response) |
-| PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write (no response) |
-| STOP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206` | Write (no response) |
+| PUMP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203` | Write (with or without response) |
+| VALVE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204` | Write (with or without response) |
+| PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write (with or without response) |
+| STOP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206` | Write (with or without response) |
 | STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207` | Notify |
 
 ### CAPS — read, 7 bytes (limits handshake)
@@ -262,7 +262,7 @@ hose.
 
   ```sh
   arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi milker_uno_r4
-  arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p <port> stroker_uno_r4
+  arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p <port> milker_uno_r4
   ```
 
 - Bench check before connecting the plant: flash, open a BLE scanner,

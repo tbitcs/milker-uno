@@ -40,13 +40,12 @@ multi-byte integers are **little-endian**.
 | STOP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206` | Write | 1 byte (value ignored) |
 | STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207` | Notify | 14 bytes |
 
-A note on write flavor: the four command characteristics are declared
-with the GATT **write** property and the firmware acts on the write
-event. Use write requests if your stack offers the choice and you
-want delivery confirmation; if your client sends
-write-without-response (EdgeLab's control writes do), confirm
-delivery empirically on your bench — do not assume it from this
-document.
+A note on write flavor: the four command characteristics declare
+both the GATT **write** and **write-without-response** properties,
+and the firmware acts on the write event either way. Use write
+requests if your stack offers the choice and you want delivery
+confirmation; write-without-response (EdgeLab's control-write class)
+is equally supported.
 
 ## 3. CAPS — the limits handshake (read, 7 bytes)
 

@@ -151,20 +151,20 @@ BLECharacteristic capsCharacteristic(
 
 // PUMP (write, 1 byte): commanded pump duty 0-100, clamped to MAX_PUMP_DUTY
 BLEByteCharacteristic pumpCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203", BLEWrite);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203", BLEWrite | BLEWriteWithoutResponse);
 
 // VALVE (write, 1 byte): 0 = vent, 1 = apply, 2 = auto-cycle
 BLEByteCharacteristic valveCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204", BLEWrite);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204", BLEWrite | BLEWriteWithoutResponse);
 
 // PATTERN (write, 4 bytes): [0..1]=cycle period ms (uint16 LE),
 // [2..3]=apply-time ms (uint16 LE)
 BLECharacteristic patternCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205", BLEWrite, 4);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205", BLEWrite | BLEWriteWithoutResponse, 4);
 
 // STOP (write, any byte): pump 0 + vent + clear auto-cycle, immediate
 BLEByteCharacteristic stopCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206", BLEWrite);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206", BLEWrite | BLEWriteWithoutResponse);
 
 // STATUS (notify, 14 bytes): [0]=pump duty actual %, [1]=valve state,
 // [2]=fan state (0 off, 1 on), [3]=fault/flag bits, [4..7]=uptime s
