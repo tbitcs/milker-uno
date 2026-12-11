@@ -260,7 +260,4 @@ hardware-proof gate exists to exclude before the gate opens.
   the way, and a configured device can be held inhibited by repeated
   valid BEGINs from a hostile central. Accepted for a home device,
   stated plainly.
-- **R-6 (inherited)**: Channel B drive and the vent safe-state model
-  (spec 001 MILKER-CHB-001 / MILKER-VENT-001) remain open. "Outputs
-  safe" here means software safe state (pump 0, coils de-energized, fan
-  on); it is not a claim of physical venting.
+- **R-6 (inherited)**: Channel B root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested; vent safe-state model (MILKER-VENT-001) remains open — two coils are proven, but vacuum valve plus normally-open vent was inference; the owner reported no apparent vent unless somehow in the pump. Physical venting is not claimed and the vent claim stays open. "Outputs safe" here means software safe state (pump 0, coils de-energized, fan on); it is not a claim of physical venting. OTA gates stay closed.

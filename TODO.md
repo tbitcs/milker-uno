@@ -28,12 +28,6 @@
 
 ## Open bench items
 
-- **Vent safe-state model**: whether the vent valve rests open or is
-  energized-to-open is unsettled (owner never touched the hoses, the
-  machine worked stock, and the barb never blows freely in any state).
-  Settle with the powered pull-and-release test; if energized-to-open,
-  rewrite the firmware safe state to drive the vent on stop/dead-man.
-- **Channel B drive in the full firmware**: coils click under bare
-  digital-drive sketches but not under the full firmware (BLE up).
-  Bisection in progress via the manual probe (1/0/a serial commands,
-  A1 sense readout). Prime remaining suspect: the BLE stack's presence.
+- **Vent safe-state model**: two coils are proven, but vacuum valve plus normally-open vent was inference; the owner reported no apparent vent unless somehow in the pump. Physical venting is not claimed and the vent claim stays open. Settle with the powered pull-and-release test; if energized-to-open, rewrite the firmware safe state.
+
+- **Channel B drive**: root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested. Remaining: product/OTA-build bench confirmation (T012/T014), not bisection.

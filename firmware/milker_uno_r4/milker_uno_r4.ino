@@ -267,17 +267,22 @@ static uint32_t highDutyStartMs = 0;    // running-open detection timer
 // Output helpers
 // ---------------------------------------------------------------------------
 
-static void setValveOutput(bool apply) {
+static void setValveOutput(bool apply, uint32_t now = millis()) {
   valveApplying = apply;
   // Channel B is a pure on/off load and is driven with a plain digital
-  // write, never the PWM timer: analogWrite on D11 in the full
-  // firmware (BLE up) produced no output at the pin at all, while the
-  // identical pin driven digitally in an isolation sketch clicked the
-  // coils every cycle (bench finding, 2026-12-08). The pump keeps PWM
-  // on D3, which works; a solenoid has no use for duty control anyway.
+  // write, never the PWM timer; a solenoid has no use for duty control.
+  // (The 2026-12-08 no-drive fault was not PWM or BLE: it was the
+  // timestamp inversion below, bench-proven 2026-12-11.)
   digitalWrite(PIN_VALVE, apply ? HIGH : LOW);
   if (apply) {
-    if (applyStartMs == 0) applyStartMs = millis();
+    // Use the caller's loop timestamp, not a fresh millis() read. Work
+    // after the loop captures `now` (BLE/OTA service included) can advance
+    // the clock a few ms; recording a start a few ms in the future made
+    // the unsigned elapsed subtraction wrap to ~49 days and forced an
+    // immediate vent (bench-proven 2026-12-11: now=11023, applyStart=11027).
+    // Default arg is only for de-energize callers (STOP/inhibit/sensor),
+    // which clear the start and never record it.
+    if (applyStartMs == 0) applyStartMs = now;
   } else {
     applyStartMs = 0;
   }
@@ -954,15 +959,15 @@ void loop() {
   }
 
   if (wantApply && !valveApplying) {
-    setValveOutput(true);
+    setValveOutput(true, now);
   } else if (!wantApply && valveApplying) {
-    setValveOutput(false);
+    setValveOutput(false, now);
   }
 
   // Max continuous apply: 20 s, then forced vent for at least 2 s.
   if (valveApplying && applyStartMs != 0 &&
-      now - applyStartMs >= MAX_VALVE_APPLY_MS) {
-    setValveOutput(false);
+      (int32_t)(now - applyStartMs) >= (int32_t)MAX_VALVE_APPLY_MS) {
+    setValveOutput(false, now);
     forcedVentUntilMs = now + MIN_VALVE_VENT_MS;
   }
 

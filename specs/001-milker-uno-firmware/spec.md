@@ -100,22 +100,6 @@ dead-man without reading the firmware source.
 
 ## Open Risks
 
-- **R-1 (Channel B drive under the full firmware)**: The solenoid
-  coils click under the bare probe sketches but do not drive under
-  the full firmware with BLE up. Shield, wiring, and coils are
-  proven by the probes; the fault is in the full-firmware
-  environment, prime suspect the BLE stack's presence. Bisection via
-  firmware/probes/manual_probe is in progress. Claim
-  MILKER-CHB-001 stays OPEN until the full firmware drives the coils
-  on the bench. (One mitigation is already in the code: Channel B is
-  driven with a plain digital write, never the PWM timer — recorded
-  in setValveOutput — and it did not by itself cure the fault.)
-- **R-2 (Vent safe-state model)**: The safe state assumes the vent
-  valve rests open (coils de-energized = sleeve vented). On the
-  reference unit the sleeve barb does not blow freely in any valve
-  state with stock hoses untouched, so the assumption is unverified.
-  The powered pull-and-release test (BUILD-GUIDE §6 step 5) settles
-  it; if the vent is energized-to-open, forceSafeState() and the
-  STOP/dead-man/disconnect paths must be rewritten to drive the vent
-  open actively. Claim MILKER-VENT-001 stays OPEN until that test
-  is run and recorded.
+- **R-1 (Channel B)**: root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested. MILKER-CHB-001 stays draft until a product build is bench-confirmed.
+
+- **R-2 (Vent safe-state model)**: two coils are proven, but vacuum valve plus normally-open vent was inference; the owner reported no apparent vent unless somehow in the pump. Physical venting is not claimed and the vent claim stays open. The powered pull-and-release test (BUILD-GUIDE §6 step 5) settles it; MILKER-VENT-001 stays OPEN until then.
