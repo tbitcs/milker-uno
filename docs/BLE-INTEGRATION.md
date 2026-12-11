@@ -2,7 +2,7 @@
 
 For a third-party integrator building a client (host app) that drives
 the MILKER-UNO. Everything here is cross-checked against the firmware
-source (`firmware/milker_uno_r4/milker_uno_r4.ino`), which is the
+source (`firmware/milker_uno_r4/milker_uno_r4.ino` and `milker_actuator.h`, spec 003), which is the
 authority where any document and the code disagree. The firmware's
 own reference is [../firmware/README.md](../firmware/README.md);
 EdgeLab is the reference client.
@@ -52,176 +52,108 @@ is equally supported.
 
 ## 3. CAPS — the limits handshake (read, 7 bytes)
 
-Read CAPS **after connecting and before driving anything**. It is
-fixed for the life of the firmware build and is generated from the
-same constants that enforce the limits, so the values you read are
-the values in force.
+Read CAPS after connecting and before driving anything. Protocol v2:
 
-| Byte | Field | Default build |
-| ---- | ----- | ------------- |
-| 0 | Protocol version | `1` |
-| 1 | Max pump duty, percent | `85` |
-| 2–3 | Dead-man timeout, ms (uint16 LE) | `750` |
-| 4–5 | Max continuous valve apply, ms (uint16 LE) | `20000` |
-| 6 | Channel flags (bitfield below) | `0x00` |
+| Byte | Field | Default |
+| ---- | ----- | ------- |
+| 0 | Protocol version | 2 |
+| 1 | Max pump duty % | 100 |
+| 2–3 | Dead-man ms, uint16 LE | 750 |
+| 4–5 | Max continuous suction ms, uint16 LE | 20000 |
+| 6 | Flags: 0x04 vacuum sensor fitted, 0x08 active suction/blow release capable | 0x08 |
 
-Byte 6 flags:
-
-| Bit | Mask | Meaning |
-| --- | ---- | ------- |
-| 0 | 0x01 | Retired (was EMG present) — always 0 |
-| 1 | 0x02 | Retired (was aux pressure present) — always 0 |
-| 2 | 0x04 | I2C vacuum sensor enabled in this build |
-
-Default build CAPS, for a sanity check: `01 55 EE 02 20 4E 00`
-(a vacuum-sensor build ends in `04` instead of `00`).
-
-Never hard-code the limits in your client. A reflash can change them
-(they are compile-time constants), and CAPS is how you learn the new
-values — parse it every connect.
+Default bytes `02 64 EE 02 20 4E 08`; a sensor build ends `0C`.
+0x01/0x02 are retired and always 0. Parse CAPS every connect.
 
 ## 4. Commands
 
-### PUMP — write, 1 byte
+Hardware, proven 2026-12-11 twice by manual selection: red coil =
+suction, yellow = blow/pressure, mutually exclusive. **No passive
+vent is proven. Coils-off is hold, not a release.**
 
-Commanded pump duty, **0–100 percent**. Values above the CAPS max
-duty are **clamped, not rejected** — writing 100 to a default build
-commands 85. Writing PUMP refreshes the dead-man timer (§6). The
-applied duty slews toward the command (§5); read the actual duty in
-STATUS byte 0, not from what you sent.
+### PUMP — 1 byte
+Duty 0–100, clamped to 100, slewed 50 points per 100 ms.
 
-### VALVE — write, 1 byte
+### VALVE — 1 byte
+0 = off/hold (both coils off, no release), 1 = suction, 2 = blow,
+3 = auto suction-blow. Unknown bytes become 0, never suction.
 
-| Value | Meaning |
-| ----- | ------- |
-| 0 | Vent (the safe state) |
-| 1 | Apply vacuum |
-| 2 | Auto-cycle using the PATTERN characteristic |
-| any other | Treated as 0 (vent) |
+### PATTERN — 4 bytes
+Period u16 LE, suction ms u16 LE.
+`period=clamp(period,400,30000)`;
+`suction=clamp(suction, max(100,period-10000), min(20000,period-100))`.
+Auto starts on suction, alternates suction/blow, never off. Defaults
+4000/2000; writing PATTERN in auto restarts the phase.
 
-Writing VALVE refreshes the dead-man timer.
+### STOP — any byte
+If vacuum may be trapped, a nonblocking 2 s yellow blow with the pump
+overridden to 100%, then all off; otherwise all off immediately.
+Host commands during a release are ignored, STOP never cancels it,
+and the release is exempt from pump/blow limits. STOP acknowledges a
+latched running-open fault. Manual blow is proven; the timed product
+release is not hardware-proven yet.
 
-### PATTERN — write, 4 bytes
+## 5. Interlocks
 
-| Byte | Field |
-| ---- | ----- |
-| 0–1 | Cycle period, ms (uint16 LE) |
-| 2–3 | Apply-time per cycle, ms (uint16 LE) |
+Priority: emergency release > lockouts/limits > host commands.
+Vacuum-possibly-trapped is set when suction is energized and cleared
+only after at least 2 s continuous blow.
 
-Firmware-side sanitation, applied silently: period is floored at
-100 ms; apply-time is clamped to the period and to the CAPS max
-valve apply. Defaults at boot: period 4000 ms, apply 2000 ms.
-Writing PATTERN while in auto-cycle mode restarts the cycle phase.
-Writing PATTERN refreshes the dead-man timer.
+| Interlock | Behavior |
+| --------- | -------- |
+| Suction 20 s continuous | Release, then 2 s suction lockout (0x04) |
+| Blow 10 s continuous | Coil and mode off |
+| Pump 180 s continuous | Release first if trapped, then 15 s lockout (0x02) |
+| Running-open (sensor) | Latch 0x01, release if trapped, STOP acknowledges |
+| Fan | Activity/release plus 90 s tail; not BLE-controllable |
 
-### STOP — write, 1 byte (value ignored)
-
-Immediate, no slew: pump duty to 0, valve to vent, auto-cycle
-cleared. STOP also acknowledges and clears a latched running-open
-fault (STATUS bit 0x01, sensor builds only). Writing STOP refreshes
-the dead-man timer. Send STOP on any client-side error path and
-before disconnecting if you can; note the device safes itself on
-disconnect anyway (§6).
-
-## 5. Interlocks your client must respect
-
-These are enforced in firmware. Your client cannot exceed them, but
-a well-behaved client plans around them instead of discovering them:
-
-| Interlock | Value (default build) | Client-visible behavior |
-| --------- | --------------------- | ----------------------- |
-| Duty ceiling | 85% (from CAPS byte 1) | Commands clamp; STATUS byte 0 never exceeds it |
-| Slew limit | 50 percentage points per 100 ms | Applied duty ramps (0→85 in ~170 ms); STATUS byte 0 lags the command briefly. STOP / dead-man / disconnect / faults bypass the ramp |
-| Max pump run | 180 s at any duty > 0 | Forced stop, command cleared, then a **15 s lockout** with the pump held at 0 and STATUS fault bit 0x02 set. Do not interpret the lockout as a link failure |
-| Max valve apply | 20 s (from CAPS bytes 4–5) | Forced vent for **at least 2 s**; STATUS fault bit 0x04 set during the window; apply commands are ignored until it ends. Applies to continuous apply in auto-cycle too |
-| Dead-man | 750 ms (from CAPS bytes 2–3) | §6 |
-| Fan | automatic | Runs during pump/valve activity plus a 90 s cooldown tail, then is held off. Not client-controllable over BLE |
-
-Sensor builds (`VACUUM_SENSOR`) add one more: pump at ≥70% for over
-3 s with measured vacuum under 2 kPa latches the running-open fault
-(bit 0x01) — pump stopped, valve vented, until a STOP write
-acknowledges it.
+Lockout flags set at the trip; a post-release lockout's duration
+starts when the release ends. Boot/reset is outputs off with no boot
+blow; power-loss trapped vacuum and manual dump/relief are residual
+hardware items.
 
 ## 6. The dead-man contract
 
-This is the one obligation that will bite you if you skip it.
-
-- While connected, the device must receive a write to **PUMP, VALVE,
-  PATTERN, or STOP** at least once every **dead-man window** (CAPS
-  bytes 2–3; 750 ms in the default build).
-- If the window expires, the firmware safes itself on its own: pump
-  0, valve vented, auto-cycle cleared. No notification is promised
-  before it happens; you observe it in STATUS.
-- A repeated write of the current value is a valid refresh. The
-  intended pattern is: **while any commanded output is nonzero,
-  re-write the commanded state on a fixed cadence comfortably inside
-  the window.** EdgeLab, the reference client, re-writes every
-  **250 ms** (one third of the window) and stops refreshing when the
-  commanded output returns to zero, on STOP, and on disconnect.
-- On BLE disconnect the device safes itself **immediately** — the
-  dead-man does not need to expire. No client action is needed or
-  possible after the link drops.
-
-Design your refresh loop around the CAPS value you actually read,
-not the 750 ms default.
+Write PUMP, VALVE, PATTERN, or STOP inside the CAPS window (750 ms)
+while anything is active **or vacuum may be trapped** — trapped hold
+counts. EdgeLab refreshes every 250 ms. Expiry and BLE disconnect run
+the active release if trapped, else all off. Commands during a
+release are ignored and do not feed the dead-man; wait for STATUS.
 
 ## 7. STATUS — telemetry (notify, 14 bytes)
 
-Subscribe after the CAPS handshake. The device notifies on any
-change, and at least every **500 ms** while connected.
+On change and at least every 500 ms while connected.
 
 | Byte | Field |
 | ---- | ----- |
-| 0 | Pump duty actually applied, percent (post-clamp, post-slew) |
-| 1 | Valve mode: 0 = vent, 1 = apply, 2 = auto-cycle (the commanded mode; in auto-cycle the physical output follows PATTERN) |
-| 2 | Fan state: 0 = off, 1 = on |
-| 3 | Fault / flag bits (below) |
-| 4–7 | Uptime, seconds since boot (uint32 LE) |
-| 8–9 | Vacuum, kPa × 10 (uint16 LE). **0 when no sensor is fitted/enabled** — check CAPS byte 6 bit 2 before treating 0 as a real reading |
-| 10–11 | Reserved, always 0 (formerly EMG envelope; kept for layout stability) |
-| 12–13 | Reserved, always 0 (formerly aux pressure; kept for layout stability) |
-
-Byte 3 fault / flag bits:
-
-| Bit | Mask | Meaning |
-| --- | ---- | ------- |
-| 0 | 0x01 | Running-open fault latched (sensor builds only). Write STOP to clear |
-| 1 | 0x02 | Pump in post-overrun lockout (15 s) |
-| 2 | 0x04 | Valve in forced-vent window after a max-length apply |
-| 3 | 0x08 | Retired (was aux pressure saturated) — never set |
+| 0 | Actual pump % |
+| 1 | Commanded mode 0–3 (0 during emergency release) |
+| 2 | Fan 0/1 |
+| 3 | 0x01 running-open, 0x02 pump lockout, 0x04 suction lockout, 0x08 release active, 0x10 vacuum possibly trapped |
+| 4–7 | Uptime s, uint32 LE |
+| 8–9 | Vacuum kPa × 10, uint16 LE (0 without a sensor) |
+| 10 | Actual coil: 0 off, 1 suction, 2 blow |
+| 11–13 | Reserved 0 |
 
 ## 8. Connect sequence
 
-1. Scan; match the advertisement by name `MILKER-UNO` or by the
-   service UUID.
-2. Connect and discover the service and all six characteristics.
-   If the service is incomplete or CAPS is malformed, **refuse to
-   drive the device** (the reference client treats an incomplete
-   service or a bad CAPS read as a failed handshake, not a degraded
-   one).
-3. Read CAPS. Parse the limits; size your UI and refresh cadence
-   from them.
-4. Subscribe to STATUS notifications.
-5. Drive: write PUMP / VALVE / PATTERN as your session logic
-   dictates, refreshing commanded state inside the dead-man window
-   for as long as any output is nonzero.
-6. To end: write STOP, then disconnect. (Disconnect alone is safe —
-   the device safes itself — but STOP first is the clean habit.)
+1. Match name `MILKER-UNO` or the service UUID.
+2. Connect, discover the service; refuse an incomplete service or bad CAPS.
+3. Read and parse CAPS (expect protocol 2 for this guide).
+4. Subscribe to STATUS.
+5. Drive and refresh inside the dead-man window while active or trapped.
+6. To end, write STOP and wait out any release in STATUS, then disconnect.
 
 ## 9. Minimal client checklist
 
-- [ ] Advertisement matched by name or service UUID
-- [ ] CAPS read and parsed **before** the first command write
-- [ ] Duty commands clamped client-side to the CAPS max (the device
-      clamps too, but your UI should not promise 100% it cannot have)
-- [ ] Refresh loop running inside the CAPS dead-man window whenever
-      commanded output is nonzero
-- [ ] STATUS subscribed; fault bits surfaced to the user, not
-      swallowed (0x02 lockout and 0x04 forced vent are normal
-      interlock events, not errors)
-- [ ] Vacuum reading only displayed when CAPS byte 6 bit 2 is set
-- [ ] STOP written on error paths and before a planned disconnect
-- [ ] No assumption that a write was applied: confirm from STATUS
+- [ ] CAPS parsed before the first command; protocol checked
+- [ ] Coils-off treated as hold, never as a release
+- [ ] Refresh running while active **or possibly trapped** (0x10)
+- [ ] Release (0x08) surfaced; no commands expected to land during it
+- [ ] Lockouts 0x02/0x04 and running-open 0x01 surfaced, not swallowed
+- [ ] Actual coil read from STATUS byte 10, mode from byte 1
+- [ ] Vacuum shown only when CAPS 0x04 is set
+- [ ] STOP on error paths; confirm outcomes from STATUS
 
 ## 10. Firmware identity and signed update (INFO / UPDATE / UPDATE_STATUS)
 
@@ -243,7 +175,7 @@ spec 002 hardware proofs are on record and the owner key is configured.
 - **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
   update implemented, 0x02 signature required, 0x04 configured/apply
   enabled, 0x08 USB recovery documented), semver, monotonic build,
-  target `0x23411002` (591466498), 8-byte build ID, actuator protocol 1,
+  target `0x23411002` (591466498), 8-byte build ID, actuator protocol 2,
   max chunk payload 64, update protocol 1, reserved zeros.
 - **UPDATE_STATUS** (read, 24 bytes, poll only): schema, state
   (0 idle, 1 receiving-manifest, 2 receiving-image, 3 verifying,
@@ -262,12 +194,14 @@ spec 002 hardware proofs are on record and the owner key is configured.
   strictly increase, offsets are sequential, and FINISH checks size and
   the signed image SHA-256.
 
-Safety: BEGIN is refused while any output is active or bench mode is on.
+Safety: BEGIN is refused when active, releasing, or trapped, or in
+bench mode. The signed manifest protocol field and catalog stay 1;
+only the INFO actuator field and BEGIN conditions changed in v2.
 An accepted session safes the machine and inhibits pump/valve/pattern/
 bench outputs with the fan on until abort, failure, timeout (120 s
 manifest / 600 s image), or disconnect; STOP stays allowed and does not
 clear the inhibit. APPLY is one-way and terminal for the boot: expect
 the link to drop, reconnect, and prove the result by re-reading INFO.
-Warn the operator to keep power connected through apply. "Safe" here is
-the software safe state; the Channel B and vent-model items in TODO.md
-remain open and no physical venting is claimed.
+Warn the operator to keep power connected through apply. Product
+release timing and the spec 002 hardware proofs remain open; no
+physical release timing is claimed.

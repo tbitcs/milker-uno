@@ -1,5 +1,7 @@
 # Feature Specification: MILKER-UNO Firmware Identity and Signed BLE Update
 
+> **Amended by spec 003 (2026-12-11):** CAPS/STATUS are protocol v2, INFO actuator protocol is 2, and BEGIN is refused when active, releasing, or trapped. INFO/UPDATE/UPDATE_STATUS are otherwise unchanged, including manifest and catalog protocol 1. Gates stay closed.
+
 **Feature Branch**: `002-firmware-identity-ota-update`
 
 **Created**: 2026-12-11

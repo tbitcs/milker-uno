@@ -9,8 +9,7 @@
   during the Channel B bisection. The product firmware never reads
   them. Not a feature; do not build it into the product.
 - **EMG add-on on A2** (owner, 2026-12-08: board not connected, wants
-  everything else working first). Firmware keeps A2 unused, STATUS
-  bytes 10-11 reserved-zero, CAPS bit 0 retired.
+  everything else working first). Firmware keeps A2 unused, STATUS byte 10 is now the actual coil (v2), bytes 11-13 reserved-zero, CAPS 0x01 retired.
 - **XGZP vacuum sensor on A4/A5** — firmware support exists behind the
   VACUUM_SENSOR define, but the part is not owned yet. The
   counts-to-kPa constant must be verified against the fitted part at
@@ -28,6 +27,16 @@
 
 ## Open bench items
 
-- **Vent safe-state model**: two coils are proven, but vacuum valve plus normally-open vent was inference; the owner reported no apparent vent unless somehow in the pump. Physical venting is not claimed and the vent claim stays open. Settle with the powered pull-and-release test; if energized-to-open, rewrite the firmware safe state.
-
-- **Channel B drive**: root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested. Remaining: product/OTA-build bench confirmation (T012/T014), not bisection.
+- **Product release timing (spec 003)**: manual red-suction/yellow-blow
+  selection is proven (2026-12-11, twice), but the timed 2 s blow at
+  100% pump, trapped behavior on the plant, and bench/EdgeLab
+  end-to-end on the product build are not hardware-proven. No board was
+  touched for spec 003.
+- **Manual dump/relief**: boot/reset is outputs off with no boot blow,
+  and firmware cannot release vacuum with no power. Power-loss trapped
+  vacuum needs a fitted or proven manual dump/relief path.
+- **Screw-plugged right manifold barb**: likely the common-gallery end,
+  unproven, left alone.
+- **Channel B product confirmation**: timestamp-inversion root cause
+  fixed 2026-12-11 and carried into the v2 state machine; product pin
+  measurement (D11/D12/D13, enable-first switching) still owed.

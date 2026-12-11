@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.0",
+  "claims": [
+    {
+      "id": "MILKER-PROTO-002",
+      "kind": "claim",
+      "text": "Protocol v2 CAPS/VALVE/STATUS/PATTERN encode exactly the pinned EdgeLab contract, deterministic pattern clamps, unknown VALVE bytes to off, INFO actuator protocol 2 with manifest/catalog protocol still 1",
+      "source_ref": "specs/003-active-suction-blow/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 003",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "tests/host/test_milker_actuator.cpp exact bytes and clamp sweep",
+        "tests/host/test_milker_ota.cpp INFO 2, manifest 1"
+      ],
+      "falsification_tests": [
+        "Read CAPS/STATUS/INFO over the air and diff against spec 003: any mismatch falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-RELEASE-001",
+      "kind": "claim",
+      "text": "Trapped vacuum is tracked from suction until >=2 s continuous blow, and STOP/dead-man/disconnect/bench exit run a nonblocking 2 s blow at 100% pump if trapped (commands ignored, STOP never cancels), else immediate off",
+      "source_ref": "specs/003-active-suction-blow/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 003",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "State-machine tests at exact boundaries",
+        "Manual yellow-blow selection proven on the owner bench 2026-12-11, twice; product release timing NOT hardware-proven"
+      ],
+      "falsification_tests": [
+        "Product bench: trapped load not physically released by the timed blow falsifies the physical leg"
+      ],
+      "uncertainty": "insufficient_evidence",
+      "depends_on": [
+        "MILKER-VENT-001"
+      ],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-LIMITS-002",
+      "kind": "claim",
+      "text": "20 s suction, 10 s blow, 180 s pump, running-open, lockouts and dead-man enforce release > lockouts/limits > host commands, signed elapsed, no 0-sentinel timers",
+      "source_ref": "specs/003-active-suction-blow/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 003",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "tests/host/test_milker_actuator.cpp",
+        "tests/host/test_valve_timestamp.py"
+      ],
+      "falsification_tests": [
+        "Hold any output past its cap on the product build: falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-PIN-001",
+      "kind": "claim",
+      "text": "Boot enables low/safe first, directions written explicitly after pinMode (D12 HIGH), no boot blow, enable-first mutually exclusive coil switching",
+      "source_ref": "specs/003-active-suction-blow/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 003",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "Renesas pinMode latch reset observed on the owner bench 2026-12-11",
+        "Static order checks; compiles. No product pin measurement in this feature"
+      ],
+      "falsification_tests": [
+        "Meter D3/D11/D12/D13/D8/D9 at boot and through coil changes: any drive or overlap falsifies"
+      ],
+      "uncertainty": "insufficient_evidence",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-OTA-007",
+      "kind": "claim",
+      "text": "OTA BEGIN is refused when active, releasing, or trapped; gates remain closed with no production key and bridge filesystem unverified",
+      "source_ref": "specs/003-active-suction-blow/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 003",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "actuator.active() tests incl. trapped hold and release",
+        "test_milker_ota.cpp activity refusal; gate default 0 consistency check"
+      ],
+      "falsification_tests": [
+        "Accept a BEGIN while trapped or releasing, or stage from a default build: falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    }
+  ]
+}

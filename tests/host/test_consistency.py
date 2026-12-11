@@ -23,6 +23,21 @@ chk("gate default 0", "#define MILKER_OTA_BRIDGE_FS_VERIFIED 0" in
     (R/"firmware/milker_uno_r4/milker_identity.h").read_text())
 chk("no private keys", "PRIVATE KEY" not in "".join(p.read_text(errors="ignore")
     for p in R.rglob("*") if p.is_file() and ".git" not in p.parts and p.name != "test_consistency.py"))
+act=(R/"firmware/milker_uno_r4/milker_actuator.h").read_text()
+chk("protocol v2", "PROTOCOL_VERSION = 2" in act and "MAX_PUMP_DUTY = 100" in act)
+chk("info 2 manifest 1", "ACTUATOR_PROTOCOL_VERSION = 2" in hdr
+    and "MANIFEST_PROTOCOL_VERSION = 1" in hdr)
+chk("bench v0-3", "v 3   auto suction-blow" in ino and "line[2] <= '3'" in ino)
+chk("no periodic bench", "printBenchStatus(millis())" in ino
+    and ino.count("printBenchStatus(") == 2)
+for doc in ("docs/BLE-INTEGRATION.md","firmware/README.md","BUILD-GUIDE.md","README.md"):
+    t=(R/doc).read_text()
+    chk(f"{doc} v2", "02 64 EE 02 20 4E 08" in t or doc=="README.md")
+    chk(f"{doc} no stale model", "01 55 EE 02" not in t and "forced vent" not in t.lower()
+        and "normally-open vent" not in t.lower() and "clamped to 85" not in t)
+import json
+for f in R.glob("specs/*/aee-claims.json"):
+    chk(f"{f} json", bool(json.loads(f.read_text())["claims"]))
 for doc in ("docs/BLE-INTEGRATION.md","firmware/README.md",
             "specs/002-firmware-identity-ota-update/spec.md"):
     t=(R/doc).read_text()

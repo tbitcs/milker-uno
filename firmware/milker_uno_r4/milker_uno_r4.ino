@@ -1,95 +1,51 @@
 /*
- * stroker_uno_r4.ino — Stroker Arduino Interface firmware
+ * milker_uno_r4.ino - MILKER-UNO firmware, actuator protocol v2
  *
- * Board:   Arduino UNO R4 WiFi (radio runs BLE only; WiFi is never started)
- * Library: ArduinoBLE
+ * Board: Arduino UNO R4 WiFi (BLE only; WiFi is never started), ArduinoBLE.
+ * Role: DUMB ACTUATOR + INTERLOCKS. Session/edging logic lives in EdgeLab.
+ * The only built-in pattern is the host-configured suction/blow auto-cycle.
  *
- * Role: DUMB ACTUATOR + INTERLOCKS. All session / edging intelligence lives
- * in EdgeLab (the host app). This firmware applies commanded pump duty and
- * valve state, streams status, and enforces the soft limits below no matter
- * what the host sends. It has no arousal logic and no autonomous session
- * behavior; its only built-in pattern is the valve auto-cycle the host
- * configures through the PATTERN characteristic.
+ * Proven hardware (owner bench 2026-12-11, twice, manual selection):
+ * red coil = suction, one lead on shield B+ and the other on GND, D13
+ * HIGH selects it; yellow coil = blow/pressure, B-/GND, D13 LOW; D11
+ * Channel B enable, D8 brake LOW; the coils are mutually exclusive.
+ * No passive vent is proven and parallel drive was wrong, so coils-off
+ * is HOLD, never a claimed release. Releasing possibly trapped vacuum
+ * is an active 2 s blow at 100% pump; that product release timing is
+ * NOT hardware-proven yet (spec 003). The screw-plugged right manifold
+ * barb is likely the common-gallery end, unproven, and left alone.
  *
- * Hardware: the UNO wears the official Arduino Motor Shield (L298P).
- * The shield's two H-bridge channels are the only power stages — the
- * stock ZX-017 controller, YF-15 timer, and trigger module are removed.
- * The 12V bus feeds the shield's Vin screw terminal; the UNO is powered
- * through the stack.
+ * Pins: D3 pump PWM (Channel A), D12 pump direction HIGH, D9 brake LOW;
+ * D11 Channel B enable (digital), D13 coil select, D8 brake LOW; D7 fan
+ * relay IN (HIGH trigger, fan through NC: LOW = fan ON default, HIGH =
+ * held off at idle). A0/A1 product-unimplemented (the coil returns go
+ * to GND and bypass the shield sense anyway); A2 EMG deferred; A3
+ * unused; A4/A5 optional XGZP I2C sensor behind VACUUM_SENSOR.
  *
- * Pin map (all shield functions are fixed by the shield's routing):
- *   D3  pump PWM   Shield Channel A PWM. analogWrite duty maps directly
- *                  to pump duty 0-100%. Firmware zeroes it first thing
- *                  in setup().
- *   D12 pump DIR   Channel A direction. Set HIGH once at init and never
- *                  touched again; direction is a bench-verified constant
- *                  (if the pump blows instead of sucks, flip this or swap
- *                  the motor leads).
- *   D9  pump BRAKE Channel A brake. Set LOW once at init (brake
- *                  released) and never touched again.
- *   D11 valve PWM  Shield Channel B PWM, driven as an on/off output:
- *                  255 = solenoid coil energized = valve applies vacuum,
- *                  0 = valve vents. 0 (vented) is the safe state and the
- *                  boot default.
- *   D13 valve DIR  Channel B direction. Set HIGH once at init, constant.
- *   D8  valve BRAKE Channel B brake. Set LOW once at init (released),
- *                  never touched again.
- *   D7  fan        Songle SRD-05VDC relay module IN pin (module jumper
- *                  set to HIGH-level trigger; VCC from UNO 5V, GND to
- *                  UNO GND). The fan's +12V lead runs through the
- *                  relay's NC contact (COM = +12V bus, NC = fan), so
- *                  D7 LOW = relay released = fan ON — the default and
- *                  the safe state: a dead or booting Arduino leaves the
- *                  fan running. D7 HIGH = relay energized = fan OFF
- *                  (hold-off, only when fully idle).
- *   A0             Shield Channel A current-sense output. NOT USED: the
- *                  owner declined pump current measurement. The pin is
- *                  left unconfigured (see README.md).
- *   A1             Shield Channel B current-sense output. NOT USED, and
- *                  must not be used as an input (the shield drives it).
- *   A4/A5          Optional I2C vacuum sensor (XGZP6847 class, 0x6D),
- *                  compiled in only when VACUUM_SENSOR is 1.
- *   A2             NOT USED for now. The minby EMG muscle-sensor board
- *                  is not connected in this build; EMG is a planned
- *                  future add-on on this pin. The pin is never
- *                  configured or read. STATUS bytes 10-11 (formerly the
- *                  EMG envelope field) are reserved and always 0, and
- *                  CAPS flag bit 0 is retired (always 0).
- *   A3             NOT USED. The CJMCU-36 / MPXV7002DP aux pressure
- *                  board was removed from the design; the pin is never
- *                  configured or read. STATUS bytes 12-13 (formerly the
- *                  aux pressure field) are reserved and always 0, and
- *                  CAPS flag bit 1 is retired (always 0).
+ * The Renesas core's pinMode resets a prior output latch (D12/D13
+ * written HIGH before pinMode read back LOW on the bench), so setup()
+ * puts enables low/safe first and writes every desired level, D12 HIGH
+ * included, explicitly AFTER pinMode. Boot/reset: outputs off, NO boot
+ * blow. Power-loss trapped vacuum and a manual dump/relief remain
+ * residual hardware items (TODO.md).
  *
- * Soft limits (firmware-enforced, see README.md):
- *   MAX_PUMP_DUTY        85 %   commanded duty is clamped, never rejected
- *   SLEW                 50 percentage points per 100 ms, ramped in loop()
- *   MAX_PUMP_RUN_MS      180 s  continuous run at duty > 0, then forced
- *                        stop + PUMP_LOCKOUT_MS (15 s) lockout
- *   MAX_VALVE_APPLY_MS   20 s   continuous apply, then forced vent for at
- *                        least MIN_VALVE_VENT_MS (2 s)
- *   DEADMAN_MS           750 ms with no PUMP/VALVE/PATTERN/STOP write while
- *                        connected -> pump 0, valve vented. BLE disconnect
- *                        does the same, immediately.
+ * Limits and protocol v2 live in milker_actuator.h (pure, host-tested):
+ * pump clamp 100%, slew 50 points/100 ms, 180 s pump run, 20 s suction,
+ * 10 s blow, 750 ms dead-man (30 s bench), trapped tracking, active
+ * release, lockouts. Priority: emergency release > lockouts/limits >
+ * host commands. Signed elapsed checks throughout, no 0-sentinel timers
+ * (the 2026-12-11 Channel B timestamp inversion cannot recur).
  *
- * Identity + signed update (spec 002): INFO/UPDATE/UPDATE_STATUS
- * characteristics report the firmware identity and stage a signed raw
- * RA4M1 image over BLE into the ESP32-S3 bridge SPIFFS for the EXISTING
- * official Arduino bridge/bootloader to flash (no custom bootloader, no
- * WiFi, no credentials). Default builds are unconfigured (no public key,
- * bridge-filesystem hardware-proof gate closed) and refuse updates; see
- * milker_identity.h, milker_ota.h, and specs/002-.../spec.md. The
- * actuator protocol and behavior with no update in flight are unchanged.
- *
- * Bench test: USB serial at 115200 baud — send the line "test" to enter
- * bench mode and exercise the machine from the Serial Monitor with no
- * BLE host (see README.md, "Bench test"). Every interlock above stays
- * fully active in bench mode; the dead-man window extends to 30 s
- * while bench mode is active.
+ * Identity + signed update (spec 002): INFO/UPDATE/UPDATE_STATUS, INFO
+ * actuator protocol 2, BEGIN refused when active, releasing, or trapped.
+ * Default builds stay unconfigured (no production key, bridge filesystem
+ * unverified) and refuse updates. Bench: USB serial 115200, "test" to
+ * enter, status only on "s", every interlock active.
  */
 
 #include <ArduinoBLE.h>
 
+#include "milker_actuator.h"
 #include "milker_identity.h"
 #include "milker_ota.h"
 
@@ -121,8 +77,8 @@
 static const uint8_t  PIN_PUMP       = 3;   // D3, Channel A PWM out
 static const uint8_t  PIN_PUMP_DIR   = 12;  // D12, Channel A direction (const HIGH)
 static const uint8_t  PIN_PUMP_BRAKE = 9;   // D9, Channel A brake (const LOW = released)
-static const uint8_t  PIN_VALVE       = 11; // D11, Channel B out (digital: HIGH apply / LOW vent)
-static const uint8_t  PIN_VALVE_DIR   = 13; // D13, Channel B direction (const HIGH)
+static const uint8_t  PIN_VALVE       = 11; // D11, Channel B enable (digital)
+static const uint8_t  PIN_VALVE_DIR   = 13; // D13, coil select: HIGH red/suction, LOW yellow/blow
 static const uint8_t  PIN_VALVE_BRAKE = 8;  // D8, Channel B brake (const LOW = released)
 static const uint8_t  PIN_FAN   = 7;   // D7, relay IN: LOW = fan on, HIGH = fan off
 // A0 (Channel A current sense) and A1 (Channel B current sense) are
@@ -131,35 +87,11 @@ static const uint8_t  PIN_FAN   = 7;   // D7, relay IN: LOW = fan on, HIGH = fan
 // A3 is unused (aux pressure board removed); both are likewise never
 // configured or read.
 
-static const uint8_t  PROTOCOL_VERSION   = 1;
-static const uint8_t  MAX_PUMP_DUTY      = 85;      // percent
-static const uint32_t SLEW_PP_PER_100MS  = 50;      // percentage points
-static const uint32_t MAX_PUMP_RUN_MS    = 180000;  // 180 s
-static const uint32_t PUMP_LOCKOUT_MS    = 15000;   // 15 s
-static const uint32_t MAX_VALVE_APPLY_MS = 20000;   // 20 s
-static const uint32_t MIN_VALVE_VENT_MS  = 2000;    // 2 s
-static const uint32_t DEADMAN_MS         = 750;     // ms
-static const uint32_t BENCH_DEADMAN_MS   = 30000;   // bench-mode dead-man
+// Protocol v2 constants, state machine, CAPS/STATUS encoding: the pure
+// host-tested header. This sketch owns pins, BLE, serial, fan, sensor, OTA.
+using namespace milker_actuator;
 static const uint32_t FAN_COOLDOWN_MS    = 90000;   // 90 s
 static const uint32_t STATUS_PERIOD_MS   = 500;     // min notify interval
-
-// Fault / flag bits (STATUS byte 3)
-static const uint8_t FAULT_RUNNING_OPEN  = 0x01;  // sensor: no vacuum at high duty
-static const uint8_t FAULT_PUMP_LOCKOUT  = 0x02;  // in post-overrun lockout
-static const uint8_t FAULT_VALVE_FORCED  = 0x04;  // valve in forced-vent window
-// Bit 3 (0x08) was the aux-pressure saturation flag; retired with the
-// aux pressure board and never set.
-
-// CAPS byte 6: channel-present flags
-// Bit 0 (0x01) was the EMG-present flag; retired (EMG removed for now),
-// always 0.
-// Bit 1 (0x02) was the aux-pressure-present flag; retired, always 0.
-static const uint8_t CAPS_FLAG_VACUUM  = 0x04;  // I2C vacuum (VACUUM_SENSOR)
-
-// Valve modes (VALVE characteristic / STATUS byte 1)
-static const uint8_t VALVE_VENT  = 0;
-static const uint8_t VALVE_APPLY = 1;
-static const uint8_t VALVE_AUTO  = 2;
 
 // ---------------------------------------------------------------------------
 // BLE GATT — fixed custom 128-bit UUIDs (see README.md for the full spec)
@@ -167,10 +99,9 @@ static const uint8_t VALVE_AUTO  = 2;
 
 BLEService strokerService("9e731000-4b1e-4f6a-b3c2-1a5d8e0f7201");
 
-// CAPS (read, 7 bytes): [0]=protocol version, [1]=max pump duty %,
-// [2..3]=dead-man timeout ms (uint16 LE), [4..5]=max valve apply ms
-// (uint16 LE), [6]=channel flags (bit0 retired/always 0, bit1
-// retired/always 0, bit2 I2C vacuum sensor enabled)
+// CAPS (read, 7 bytes): [0]=2, [1]=100, [2..3]=750 dead-man ms LE,
+// [4..5]=20000 max continuous suction ms LE, [6] flags 0x04 vacuum
+// sensor fitted, 0x08 active suction/blow release capable
 BLECharacteristic capsCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7202", BLERead, 7);
 
@@ -178,24 +109,24 @@ BLECharacteristic capsCharacteristic(
 BLEByteCharacteristic pumpCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203", BLEWrite | BLEWriteWithoutResponse);
 
-// VALVE (write, 1 byte): 0 = vent, 1 = apply, 2 = auto-cycle
+// VALVE (write, 1 byte): 0=off/hold, 1=suction, 2=blow, 3=auto; unknown -> 0
 BLEByteCharacteristic valveCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204", BLEWrite | BLEWriteWithoutResponse);
 
-// PATTERN (write, 4 bytes): [0..1]=cycle period ms (uint16 LE),
-// [2..3]=apply-time ms (uint16 LE)
+// PATTERN (write, 4 bytes): period u16 LE, suction ms u16 LE;
+// deterministic clamps in milker_actuator.h
 BLECharacteristic patternCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205", BLEWrite | BLEWriteWithoutResponse, 4);
 
-// STOP (write, any byte): pump 0 + vent + clear auto-cycle, immediate
+// STOP (write, any byte): active release if trapped, else all off now
 BLEByteCharacteristic stopCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206", BLEWrite | BLEWriteWithoutResponse);
 
-// STATUS (notify, 14 bytes): [0]=pump duty actual %, [1]=valve state,
-// [2]=fan state (0 off, 1 on), [3]=fault/flag bits, [4..7]=uptime s
-// (uint32 LE), [8..9]=vacuum kPa x10 (uint16 LE, 0 when no sensor),
-// [10..11]=reserved, always 0 (formerly EMG envelope),
-// [12..13]=reserved, always 0 (formerly aux pressure)
+// STATUS (notify, 14 bytes): [0] actual pump %, [1] commanded mode 0-3
+// (0 during release), [2] fan, [3] flags 0x01 running-open, 0x02 pump
+// lockout, 0x04 suction lockout, 0x08 release, 0x10 possibly trapped,
+// [4..7] uptime s LE, [8..9] vacuum kPa x10 LE, [10] actual coil
+// 0/1/2, [11..13] reserved 0
 BLECharacteristic statusCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207", BLENotify, 14);
 
@@ -219,30 +150,10 @@ BLECharacteristic updateStatusCharacteristic(
 // State
 // ---------------------------------------------------------------------------
 
-static volatile uint32_t lastWriteMs = 0;  // last control write (dead-man)
-
-static uint8_t  pumpCommanded = 0;    // clamped host command, 0..MAX_PUMP_DUTY
-static float    pumpActualF   = 0.0f; // slewed duty actually on the pin
-static uint8_t  pumpActual    = 0;    // pumpActualF rounded, for STATUS
-
-static uint8_t  valveMode = VALVE_VENT;  // commanded mode
-static bool     valveApplying = false;   // physical output right now
-static uint16_t patternPeriodMs = 4000;  // auto-cycle defaults
-static uint16_t patternApplyMs  = 2000;
-static uint32_t autoStartMs     = 0;     // phase reference for auto-cycle
-
-static uint32_t pumpRunStartMs  = 0;     // 0 = pump not running
-static uint32_t lockoutUntilMs  = 0;     // pump overrun lockout deadline
-static uint32_t applyStartMs    = 0;     // continuous-apply start, 0 = vented
-static uint32_t forcedVentUntilMs = 0;   // valve forced-vent deadline
-
+static Actuator actuator;
 static bool     fanOn = false;
+static bool     lastActivityValid = false;
 static uint32_t lastActivityMs = 0;
-
-static uint8_t  faultFlags = 0;
-static bool     runningOpenLatched = false;
-
-static uint32_t lastRampMs = 0;
 static uint32_t lastStatusMs = 0;
 
 // Bench test state (USB serial; see the bench section below)
@@ -260,6 +171,7 @@ static const float    SENSOR_KPA_PER_COUNT = 100.0f / 8388608.0f;
 static uint16_t vacuumKpaX10 = 0;
 static uint8_t  sensorState = 0;        // 0 idle, 1 converting
 static uint32_t sensorStateMs = 0;
+static bool     highDutyActive = false;
 static uint32_t highDutyStartMs = 0;    // running-open detection timer
 #endif
 
@@ -267,24 +179,25 @@ static uint32_t highDutyStartMs = 0;    // running-open detection timer
 // Output helpers
 // ---------------------------------------------------------------------------
 
-static void setValveOutput(bool apply, uint32_t now = millis()) {
-  valveApplying = apply;
-  // Channel B is a pure on/off load and is driven with a plain digital
-  // write, never the PWM timer; a solenoid has no use for duty control.
-  // (The 2026-12-08 no-drive fault was not PWM or BLE: it was the
-  // timestamp inversion below, bench-proven 2026-12-11.)
-  digitalWrite(PIN_VALVE, apply ? HIGH : LOW);
-  if (apply) {
-    // Use the caller's loop timestamp, not a fresh millis() read. Work
-    // after the loop captures `now` (BLE/OTA service included) can advance
-    // the clock a few ms; recording a start a few ms in the future made
-    // the unsigned elapsed subtraction wrap to ~49 days and forced an
-    // immediate vent (bench-proven 2026-12-11: now=11023, applyStart=11027).
-    // Default arg is only for de-energize callers (STOP/inhibit/sensor),
-    // which clear the start and never record it.
-    if (applyStartMs == 0) applyStartMs = now;
-  } else {
-    applyStartMs = 0;
+// Mirror the pure state machine onto the pins. Channel B is switched
+// enable-first: D11 LOW, then D13 selects the coil, then D11 HIGH, so
+// the two coils can never overlap and a direction change is never made
+// under drive. Unchanged outputs are not rewritten.
+static Coil    pinCoil = COIL_OFF;
+static uint8_t pinPump = 0;
+static void syncOutputs() {
+  if (actuator.coil() != pinCoil) {
+    digitalWrite(PIN_VALVE, LOW);
+    if (actuator.coil() != COIL_OFF) {
+      digitalWrite(PIN_VALVE_DIR,
+                   actuator.coil() == COIL_SUCTION ? HIGH : LOW);
+      digitalWrite(PIN_VALVE, HIGH);
+    }
+    pinCoil = actuator.coil();
+  }
+  if (actuator.pumpActual() != pinPump) {
+    pinPump = actuator.pumpActual();
+    analogWrite(PIN_PUMP, (int)((uint16_t)pinPump * 255 / 100));
   }
 }
 
@@ -293,19 +206,16 @@ static void setFan(bool on) {
   fanOn = on;
   // Relay module with HIGH-level trigger; the fan's +12V lead runs
   // through the NC contact, so LOW releases the relay (fan on) and
-  // HIGH energizes it (fan off). Plain digital output, always driven.
+  // HIGH energizes it (fan off).
   digitalWrite(PIN_FAN, on ? LOW : HIGH);
 }
 
-// Immediate safe state: pump target and actual to 0, valve vented, auto off.
-// Used by STOP, the dead-man, and BLE disconnect.
-static void forceSafeState() {
-  pumpCommanded = 0;
-  pumpActualF = 0.0f;
-  pumpActual = 0;
-  analogWrite(PIN_PUMP, 0);
-  valveMode = VALVE_VENT;
-  setValveOutput(false);
+// The one safe-state path (OTA transitions, overflow): active release
+// if vacuum may be trapped, else all off immediately. Never a bare
+// coils-off presented as a release.
+static void forceSafeState(uint32_t now) {
+  actuator.inhibitOutputs(now);
+  syncOutputs();
 }
 
 // ---------------------------------------------------------------------------
@@ -420,8 +330,9 @@ static uint8_t lastUpdateStatus[24];
 static bool updateStatusSentOnce = false;
 
 static bool otaActivityPresent() {
-  return pumpCommanded != 0 || pumpActual != 0 || pumpActualF > 0.0f ||
-         valveApplying || valveMode != VALVE_VENT || benchMode;
+  // BEGIN refused when active, releasing, or trapped (active() covers
+  // all three, trapped hold included), or in bench mode.
+  return actuator.active() || benchMode;
 }
 
 static void publishUpdateStatus() {
@@ -447,14 +358,14 @@ static void serviceOta(uint32_t now) {
     otaQueueCount = 0;
     otaQueueHead = 0;
     otaEngine.onDisconnect();
-    forceSafeState();
+    forceSafeState(now);
   }
   if (otaQueueOverflow) {
     otaQueueOverflow = false;
     otaQueueCount = 0;
     otaQueueHead = 0;
     otaEngine.onQueueOverflow();
-    forceSafeState();
+    forceSafeState(now);
   }
   if (otaQueueCount > 0) {
     bool wasInhibited = otaEngine.inhibited();
@@ -464,15 +375,15 @@ static void serviceOta(uint32_t now) {
     otaQueueCount--;
     if (otaEngine.inhibited() || wasInhibited) {
       // Accepted session, or a terminal transition out of one: outputs are
-      // (re)asserted safe either way, auto-cycle cleared by forceSafeState,
+      // (re)asserted safe either way, outputs off or releasing,
       // and the fan relay released so the fan runs.
-      forceSafeState();
+      forceSafeState(now);
       setFan(true);
     }
   }
   bool wasInhibited = otaEngine.inhibited();
   otaEngine.tick(now);
-  if (wasInhibited && !otaEngine.inhibited()) forceSafeState();
+  if (wasInhibited && !otaEngine.inhibited()) forceSafeState(now);
   publishUpdateStatus();
 }
 
@@ -485,25 +396,20 @@ static void serviceOta(uint32_t now) {
 // ---------------------------------------------------------------------------
 
 static void applyPumpCommand(uint8_t v) {
-  lastWriteMs = millis();
-  if (otaEngine.inhibited()) return;  // update inhibit: outputs stay safe
-  if (v > MAX_PUMP_DUTY) v = MAX_PUMP_DUTY;   // clamp, never reject
-  pumpCommanded = v;
+  if (otaEngine.inhibited()) { actuator.feed(millis()); return; }
+  actuator.commandPump(v, millis());  // clamp; ignored during release
 }
 
 static void applyValveCommand(uint8_t v) {
-  lastWriteMs = millis();
-  if (otaEngine.inhibited()) return;  // update inhibit: outputs stay safe
-  if (v > VALVE_AUTO) v = VALVE_VENT;         // unknown mode -> safe state
-  valveMode = v;
-  if (v == VALVE_AUTO) autoStartMs = millis();  // phase starts on mode entry
+  if (otaEngine.inhibited()) { actuator.feed(millis()); return; }
+  actuator.commandValve(v, millis());  // unknown -> off, never suction
 }
 
 static void applyStopCommand() {
-  lastWriteMs = millis();
-  runningOpenLatched = false;               // STOP acknowledges the fault
-  faultFlags &= ~FAULT_RUNNING_OPEN;
-  forceSafeState();
+  // STOP stays allowed under the OTA inhibit and never clears it; it
+  // never cancels a release in progress.
+  actuator.commandStop(millis());
+  syncOutputs();
 }
 
 // ---------------------------------------------------------------------------
@@ -519,18 +425,12 @@ static void onValveWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
 }
 
 static void onPatternWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
-  lastWriteMs = millis();
-  if (otaEngine.inhibited()) return;  // PATTERN is inhibited too (spec 002)
+  if (otaEngine.inhibited()) { actuator.feed(millis()); return; }
   if (patternCharacteristic.valueLength() >= 4) {
     const uint8_t *b = patternCharacteristic.value();
     uint16_t period = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
-    uint16_t apply  = (uint16_t)b[0 + 2] | ((uint16_t)b[3] << 8);
-    if (period < 100) period = 100;                       // sane floor
-    if (apply > period) apply = period;                   // apply <= period
-    if (apply > MAX_VALVE_APPLY_MS) apply = (uint16_t)MAX_VALVE_APPLY_MS;
-    patternPeriodMs = period;
-    patternApplyMs = apply;
-    if (valveMode == VALVE_AUTO) autoStartMs = millis();  // restart phase
+    uint16_t suction = (uint16_t)b[2] | ((uint16_t)b[3] << 8);
+    actuator.commandPattern(period, suction, millis());
   }
 }
 
@@ -554,7 +454,8 @@ static void onUpdateWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
 }
 
 static void onDisconnected(BLEDevice /*central*/) {
-  forceSafeState();                          // immediate, per spec
+  actuator.disconnect(millis());  // release if trapped, else off now
+  syncOutputs();
   otaDisconnectPending = true;               // session ends in loop()
 }
 
@@ -573,7 +474,7 @@ static void pollSensor(uint32_t now) {
       sensorState = 1;
       sensorStateMs = now;
     }
-  } else if (now - sensorStateMs >= 10) {
+  } else if (elapsedMs(now, sensorStateMs) >= 10) {
     // Read the 24-bit pressure result starting at reg 0x06.
     Wire.beginTransmission(SENSOR_ADDR);
     Wire.write(0x06);
@@ -591,20 +492,22 @@ static void pollSensor(uint32_t now) {
   }
 
   // Running-open protection: high duty sustained with (almost) no vacuum
-  // means the line is open or disconnected. Stop, vent, latch the fault.
-  if (!runningOpenLatched) {
-    if (pumpActual >= 70 && vacuumKpaX10 < 20) {  // < 2.0 kPa
-      if (highDutyStartMs == 0) highDutyStartMs = now;
-      if (now - highDutyStartMs > 3000) {
-        runningOpenLatched = true;
-        faultFlags |= FAULT_RUNNING_OPEN;
-        pumpCommanded = 0;
-        valveMode = VALVE_VENT;
-        setValveOutput(false);
+  // means the line is open or disconnected. Latch and release actively
+  // if trapped; never evaluated during a release (blow at 100% pump is
+  // supposed to read no vacuum).
+  if (!actuator.runningOpenLatched() && !actuator.releasing()) {
+    if (actuator.pumpActual() >= 70 && vacuumKpaX10 < 20) {  // < 2.0 kPa
+      if (!highDutyActive) { highDutyActive = true; highDutyStartMs = now; }
+      if (elapsedMs(now, highDutyStartMs) > 3000) {
+        highDutyActive = false;
+        actuator.tripRunningOpen(now);
+        syncOutputs();
       }
     } else {
-      highDutyStartMs = 0;
+      highDutyActive = false;
     }
+  } else {
+    highDutyActive = false;
   }
 }
 #endif
@@ -617,29 +520,32 @@ static void pollSensor(uint32_t now) {
 // command refreshes it; if BLE is connected at the same time, bench
 // mode is the dead-man source (the 30 s window governs). Bench commands
 // go through the same apply* command path as BLE writes, and every
-// interlock in loop() stays fully active. Exiting bench mode ("x")
-// stops everything and returns to BLE-only control.
+// interlock stays fully active. Exiting bench mode ("x") releases
+// actively if vacuum may be trapped, else stops everything, and
+// returns to BLE-only control. During a release only read-only "s"/"i"
+// answer; every command is ignored, "x" included.
 // ---------------------------------------------------------------------------
 
-static void printBenchStatusText(uint32_t now) {
+static const char *modeName(Mode m) {
+  return m == MODE_SUCTION ? "suction" : m == MODE_BLOW ? "blow"
+       : m == MODE_AUTO ? "auto" : "off";
+}
+static void printBenchStatus(uint32_t now) {
   Serial.print("STATUS pump=");
-  Serial.print(pumpActual);
-  Serial.print("% valve=");
-  Serial.print(valveApplying ? "apply" : "vent");
+  Serial.print(actuator.pumpActual());
+  Serial.print("% mode=");
+  Serial.print(modeName(actuator.mode()));
+  Serial.print(" coil=");
+  Serial.print(actuator.coil() == COIL_SUCTION ? "suction"
+             : actuator.coil() == COIL_BLOW ? "blow" : "off");
   Serial.print(" fan=");
   Serial.print(fanOn ? "on" : "off");
-  Serial.print(" faults=0x");
-  if (faultFlags < 16) Serial.print("0");
-  Serial.print(faultFlags, HEX);
+  Serial.print(" flags=0x");
+  if (actuator.flags() < 16) Serial.print("0");
+  Serial.print(actuator.flags(), HEX);
   Serial.print(" uptime=");
   Serial.print(now / 1000);
-  Serial.print("s");
-}
-
-// Full line, for the "s" command.
-static void printBenchStatus(uint32_t now) {
-  printBenchStatusText(now);
-  Serial.println();
+  Serial.println("s");
 }
 
 // Read-only identity line ("i"), answered in or out of bench mode. The
@@ -657,18 +563,20 @@ static void printIdentity() {
   for (int i = 0; i < 8; i++) any = any || id[i] != 0;
   if (any) { for (int i = 0; i < 8; i++) Serial.write(id[i]); }
   else Serial.print("none");
-  Serial.print(" target=0x23411002 protocol=1 updateProtocol=1 configured=");
+  Serial.print(" target=0x23411002 protocol=2 updateProtocol=1 configured=");
   Serial.println(otaConfigured() ? "yes" : "no");
 }
 
 static void printBenchHelp() {
   Serial.println("Commands (one per line):");
-  Serial.println("  p N   pump duty 0-100 (clamped to 85, slewed)");
-  Serial.println("  v 0   vent          v 1   apply vacuum");
+  Serial.println("  p N   pump duty 0-100 (clamped to 100, slewed)");
+  Serial.println("  v 0   off/hold (both coils off, NO release)");
+  Serial.println("  v 1   suction (red)   v 2   blow (yellow)");
+  Serial.println("  v 3   auto suction-blow pattern (default 4s/2s)");
   Serial.println("  f 0   fan off       f 1   fan on (override until exit)");
   Serial.println("  s     print status now");
   Serial.println("  i     print firmware identity (read-only)");
-  Serial.println("  x     stop everything and exit bench mode");
+  Serial.println("  x     release if trapped, else stop; exit bench mode");
 }
 
 static void handleBenchLine(const char *line) {
@@ -677,25 +585,34 @@ static void handleBenchLine(const char *line) {
     if (strcmp(line, "test") == 0) {
       benchMode = true;
       fanOverride = -1;
-      lastWriteMs = millis();
+      actuator.feed(millis());
       Serial.println("BENCH MODE ON - interlocks active, dead-man 30 s. Send 's' for status.");
       printBenchHelp();
     }
     return;   // anything else outside bench mode is ignored
   }
 
-  lastWriteMs = millis();   // any bench command refreshes the dead-man
+  if (strcmp(line, "s") == 0 || strcmp(line, "i") == 0) {
+    if (!actuator.releasing()) actuator.feed(millis());
+    if (line[0] == 's') printBenchStatus(millis()); else printIdentity();
+    return;
+  }
+  if (actuator.releasing()) {
+    Serial.println("release in progress - commands ignored");
+    return;
+  }
+  actuator.feed(millis());  // any other bench command refreshes dead-man
 
   if (strcmp(line, "x") == 0) {
-    applyStopCommand();                 // pump 0 + vent, immediate
+    applyStopCommand();  // active release if trapped, else off now
     fanOverride = -1;
     benchMode = false;
-    Serial.println("Bench mode OFF - stopped; back to BLE control (750 ms dead-man).");
+    Serial.println(actuator.releasing()
+        ? "Bench mode OFF - releasing trapped vacuum (2 s blow), then BLE control."
+        : "Bench mode OFF - stopped; back to BLE control (750 ms dead-man).");
     return;
   }
   if (strcmp(line, "test") == 0) { printBenchHelp(); return; }
-  if (strcmp(line, "s") == 0) { printBenchStatus(millis()); return; }
-  if (strcmp(line, "i") == 0) { printIdentity(); return; }
   if (otaEngine.inhibited() &&
       (line[0] == 'p' || line[0] == 'v' || line[0] == 'f')) {
     Serial.println("update in progress - outputs inhibited");
@@ -712,9 +629,10 @@ static void handleBenchLine(const char *line) {
     return;
   }
   if (line[0] == 'v' && line[1] == ' ' &&
-      (line[2] == '0' || line[2] == '1') && line[3] == '\0') {
+      line[2] >= '0' && line[2] <= '3' && line[3] == '\0') {
     applyValveCommand((uint8_t)(line[2] - '0'));
-    Serial.println(line[2] == '1' ? "valve apply" : "valve vent");
+    Serial.print("valve ");
+    Serial.println(modeName(actuator.mode()));
     return;
   }
   if (line[0] == 'f' && line[1] == ' ' &&
@@ -766,44 +684,33 @@ static void pollSerial() {
 // ---------------------------------------------------------------------------
 
 void setup() {
-  // SAFE PIN INITIALIZATION — the first code that runs in setup(),
-  // before Serial, BLE, or anything else. Every output latch is written
-  // BEFORE its pinMode, so no pin ever drives a stale level: the write
-  // sets the output latch while the pin is still an input, and the
-  // pinMode then connects that known level to the pin.
-  //
-  // Before setup() runs at all (reset, bootloader), the pins float as
-  // inputs. During that window the loads are held at idle by the
-  // hardware defaults: the motor shield's channel inputs idle low, so
-  // the pump is off and both solenoid coils are released (sleeve
-  // vented), and the fan relay is released, which puts the fan ON
-  // through its NC contact. The states established here are the same
-  // states, so there is no glitch at the hand-off:
-  //
-  //   D3  pump PWM    LOW   pump off
-  //   D11 valve PWM   LOW   both coils de-energized, sleeve vented
-  //   D12 pump DIR    HIGH  constant
-  //   D13 valve DIR   HIGH  constant
-  //   D9  pump BRAKE  LOW   released
-  //   D8  valve BRAKE LOW   released
-  //   D7  fan relay   LOW   relay released, fan ON
-  //
+  // SAFE PIN INITIALIZATION - first code in setup(). The Renesas core's
+  // pinMode RESETS a prior output latch (bench 2026-12-11: D12/D13
+  // written HIGH before pinMode read back LOW), so nothing here relies
+  // on a pre-pinMode write: enables are made outputs and driven LOW
+  // first, then brakes and fan, and only then are the directions made
+  // outputs and written explicitly AFTER pinMode (D12 HIGH, D13 LOW
+  // with the enable low, so no coil is driven). Boot/reset is outputs
+  // off with NO boot blow: power-loss trapped vacuum is a residual
+  // hardware item (manual dump/relief), not something firmware guesses
+  // at on power-up. Before setup() the pins float and the shield inputs
+  // idle low; the fan relay is released, so the fan is ON.
   // A0, A1, A2, and A3 are never configured anywhere in this firmware.
-  digitalWrite(PIN_PUMP, LOW);
   pinMode(PIN_PUMP, OUTPUT);
+  digitalWrite(PIN_PUMP, LOW);
   analogWrite(PIN_PUMP, 0);
-  digitalWrite(PIN_VALVE, LOW);
   pinMode(PIN_VALVE, OUTPUT);
-  digitalWrite(PIN_PUMP_DIR, HIGH);
-  pinMode(PIN_PUMP_DIR, OUTPUT);
-  digitalWrite(PIN_VALVE_DIR, HIGH);
-  pinMode(PIN_VALVE_DIR, OUTPUT);
-  digitalWrite(PIN_PUMP_BRAKE, LOW);
+  digitalWrite(PIN_VALVE, LOW);        // Channel B enable low first
   pinMode(PIN_PUMP_BRAKE, OUTPUT);
-  digitalWrite(PIN_VALVE_BRAKE, LOW);
+  digitalWrite(PIN_PUMP_BRAKE, LOW);
   pinMode(PIN_VALVE_BRAKE, OUTPUT);
-  digitalWrite(PIN_FAN, LOW);
+  digitalWrite(PIN_VALVE_BRAKE, LOW);
   pinMode(PIN_FAN, OUTPUT);
+  digitalWrite(PIN_FAN, LOW);          // relay released, fan ON
+  pinMode(PIN_PUMP_DIR, OUTPUT);
+  digitalWrite(PIN_PUMP_DIR, HIGH);    // explicitly AFTER pinMode
+  pinMode(PIN_VALVE_DIR, OUTPUT);
+  digitalWrite(PIN_VALVE_DIR, LOW);    // explicitly AFTER pinMode
   fanOn = true;   // fan is ON from boot (relay released); the fan logic
                   // in loop() holds it off only after full idle
 
@@ -839,16 +746,7 @@ void setup() {
 
   // CAPS limits handshake: fixed for the life of the firmware build.
   uint8_t caps[7];
-  caps[0] = PROTOCOL_VERSION;
-  caps[1] = MAX_PUMP_DUTY;
-  caps[2] = (uint8_t)(DEADMAN_MS & 0xFF);
-  caps[3] = (uint8_t)(DEADMAN_MS >> 8);
-  caps[4] = (uint8_t)(MAX_VALVE_APPLY_MS & 0xFF);
-  caps[5] = (uint8_t)((MAX_VALVE_APPLY_MS >> 8) & 0xFF);
-  caps[6] = 0;   // bits 0 and 1 retired (always 0)
-#if VACUUM_SENSOR
-  caps[6] |= CAPS_FLAG_VACUUM;
-#endif
+  encodeCaps(VACUUM_SENSOR != 0, caps);
   capsCharacteristic.writeValue(caps, sizeof(caps));
 
   // INFO identity: fixed for the life of the build, like CAPS.
@@ -871,8 +769,8 @@ void setup() {
   updateCharacteristic.setEventHandler(BLEWritten, onUpdateWritten);
   BLE.setEventHandler(BLEDisconnected, onDisconnected);
 
-  lastRampMs = millis();
-  lastWriteMs = millis();
+  actuator.feed(millis());
+  lastActivityMs = millis(); lastActivityValid = true;  // boot fan tail
 
   BLE.advertise();
 }
@@ -888,97 +786,22 @@ void loop() {
   serviceOta(now);  // one queued update command max, between BLE polls
   bool connected = BLE.connected();
 
-  // --- Dead-man ------------------------------------------------------------
-  // BLE mode: 750 ms without a control write while connected.
-  // Bench mode: 30 s without a bench command, whether or not BLE is up;
-  // whenever bench mode is active it is the dead-man source and its
-  // 30 s window governs. Expiry safes the machine (pump 0, valve
-  // vented); bench mode itself stays active until "x".
-  uint32_t deadmanWindow = benchMode ? BENCH_DEADMAN_MS : DEADMAN_MS;
-  if ((benchMode || connected) && (now - lastWriteMs > deadmanWindow)) {
-    forceSafeState();
-    lastWriteMs = now;  // re-arm; stays safe until the host writes again
-  }
-
-  // --- Pump target: interlocks gate the commanded duty --------------------
-  bool lockout = (int32_t)(lockoutUntilMs - now) > 0;
-  if (lockout) faultFlags |= FAULT_PUMP_LOCKOUT;
-  else         faultFlags &= ~FAULT_PUMP_LOCKOUT;
-
-  uint8_t pumpTarget = pumpCommanded;
-  if (lockout || runningOpenLatched || otaEngine.inhibited()) pumpTarget = 0;
-
-  // Max continuous run: 180 s at any duty > 0 -> stop + 15 s lockout.
-  if (pumpActual > 0) {
-    if (pumpRunStartMs == 0) pumpRunStartMs = now;
-    if (now - pumpRunStartMs >= MAX_PUMP_RUN_MS) {
-      pumpTarget = 0;
-      pumpCommanded = 0;
-      lockoutUntilMs = now + PUMP_LOCKOUT_MS;
-      pumpRunStartMs = 0;
-    }
-  } else {
-    pumpRunStartMs = 0;
-  }
-
-  // --- Slew limit: at most 50 percentage points per 100 ms ----------------
-  uint32_t elapsed = now - lastRampMs;
-  if (elapsed > 0) {
-    float maxDelta = (float)SLEW_PP_PER_100MS * (float)elapsed / 100.0f;
-    if (pumpActualF < (float)pumpTarget) {
-      pumpActualF += maxDelta;
-      if (pumpActualF > (float)pumpTarget) pumpActualF = (float)pumpTarget;
-    } else if (pumpActualF > (float)pumpTarget) {
-      pumpActualF -= maxDelta;
-      if (pumpActualF < (float)pumpTarget) pumpActualF = (float)pumpTarget;
-    }
-    lastRampMs = now;
-    uint8_t newActual = (uint8_t)(pumpActualF + 0.5f);
-    if (newActual != pumpActual) {
-      pumpActual = newActual;
-      analogWrite(PIN_PUMP, (int)((uint16_t)pumpActual * 255 / 100));
-    }
-  }
-
-  // --- Valve: mode logic, then the apply/vent interlocks ------------------
-  bool wantApply = false;
-  if (valveMode == VALVE_APPLY) {
-    wantApply = true;
-  } else if (valveMode == VALVE_AUTO && patternPeriodMs > 0) {
-    uint32_t phase = (now - autoStartMs) % patternPeriodMs;
-    wantApply = phase < patternApplyMs;
-  }
-  if (runningOpenLatched || otaEngine.inhibited()) wantApply = false;
-
-  // Forced vent window after an over-long apply takes priority.
-  if ((int32_t)(forcedVentUntilMs - now) > 0) {
-    faultFlags |= FAULT_VALVE_FORCED;
-    wantApply = false;
-  } else {
-    faultFlags &= ~FAULT_VALVE_FORCED;
-  }
-
-  if (wantApply && !valveApplying) {
-    setValveOutput(true, now);
-  } else if (!wantApply && valveApplying) {
-    setValveOutput(false, now);
-  }
-
-  // Max continuous apply: 20 s, then forced vent for at least 2 s.
-  if (valveApplying && applyStartMs != 0 &&
-      (int32_t)(now - applyStartMs) >= (int32_t)MAX_VALVE_APPLY_MS) {
-    setValveOutput(false, now);
-    forcedVentUntilMs = now + MIN_VALVE_VENT_MS;
-  }
+  // --- Actuator: release > lockouts/limits > host commands ----------------
+  // Bench mode governs the dead-man source (30 s) whenever it is active;
+  // otherwise 750 ms while connected. Trapped vacuum alone keeps the
+  // dead-man armed even if neither host is present.
+  actuator.tick(now, benchMode || connected || actuator.vacuumPossiblyTrapped(),
+                benchMode ? BENCH_DEADMAN_MS : DEADMAN_MS,
+                otaEngine.inhibited());
+  syncOutputs();
 
   // --- Fan: on during activity + 90 s cooldown tail -----------------------
-  // A bench fan override ("f 0" / "f 1") wins over the automatic logic
-  // for as long as bench mode lasts; it is cleared on bench exit.
-  bool activity = (pumpActual > 0) || valveApplying;
-  if (activity) lastActivityMs = now;
-  bool fanWant = activity || (now - lastActivityMs < FAN_COOLDOWN_MS);
-  if (fanOverride >= 0) fanWant = (fanOverride != 0);
-  if (otaEngine.inhibited()) fanWant = true;  // fan on through any update
+  bool activity = actuator.pumpActual() > 0 || actuator.coil() != COIL_OFF;
+  if (activity) { lastActivityMs = now; lastActivityValid = true; }
+  bool fanWant = activity || !lastActivityValid ||
+                 elapsedMs(now, lastActivityMs) < (int32_t)FAN_COOLDOWN_MS;
+  if (fanOverride >= 0 && !actuator.releasing()) fanWant = (fanOverride != 0);
+  if (otaEngine.inhibited() || actuator.releasing()) fanWant = true;
   setFan(fanWant);
 
 #if VACUUM_SENSOR
@@ -987,30 +810,15 @@ void loop() {
 
   // --- STATUS notify: on change, and at least every 500 ms ----------------
   uint8_t status[14];
-  status[0] = pumpActual;
-  status[1] = valveMode;
-  status[2] = fanOn ? 1 : 0;
-  status[3] = faultFlags;
-  uint32_t uptime = now / 1000;
-  status[4] = (uint8_t)(uptime & 0xFF);
-  status[5] = (uint8_t)((uptime >> 8) & 0xFF);
-  status[6] = (uint8_t)((uptime >> 16) & 0xFF);
-  status[7] = (uint8_t)((uptime >> 24) & 0xFF);
 #if VACUUM_SENSOR
-  status[8] = (uint8_t)(vacuumKpaX10 & 0xFF);
-  status[9] = (uint8_t)(vacuumKpaX10 >> 8);
+  actuator.encodeStatus(now, fanOn, vacuumKpaX10, status);
 #else
-  status[8] = 0;
-  status[9] = 0;
+  actuator.encodeStatus(now, fanOn, 0, status);
 #endif
-  status[10] = 0;   // reserved (formerly EMG envelope)
-  status[11] = 0;   // reserved (formerly EMG envelope)
-  status[12] = 0;   // reserved (formerly aux pressure)
-  status[13] = 0;   // reserved (formerly aux pressure)
 
   bool changed = !statusSentOnce ||
                  memcmp(status, lastStatus, sizeof(status)) != 0;
-  if (connected && (changed || now - lastStatusMs >= STATUS_PERIOD_MS)) {
+  if (connected && (changed || elapsedMs(now, lastStatusMs) >= (int32_t)STATUS_PERIOD_MS)) {
     statusCharacteristic.writeValue(status, sizeof(status));
     memcpy(lastStatus, status, sizeof(status));
     statusSentOnce = true;

@@ -30,7 +30,12 @@ namespace milker_ota {
 
 // ---- Identity / protocol constants -----------------------------------------
 static const uint32_t TARGET_ID = 0x23411002UL;  // 591466498 decimal
-static const uint16_t ACTUATOR_PROTOCOL_VERSION = 1;
+// INFO reports actuator protocol 2 (spec 003). The signed manifest's
+// protocol field and the release catalog stay 1: the pinned v2 contract
+// changes the INFO actuator field and BEGIN refusal conditions only, so
+// manifest validation deliberately keeps its own constant.
+static const uint16_t ACTUATOR_PROTOCOL_VERSION = 2;
+static const uint32_t MANIFEST_PROTOCOL_VERSION = 1;
 static const uint16_t UPDATE_PROTOCOL_VERSION = 1;
 static const uint16_t MAX_CHUNK_PAYLOAD = 64;
 static const size_t   MAX_UPDATE_WRITE = 72;
@@ -314,7 +319,7 @@ inline Error parseManifestStructure(const uint8_t *m, Manifest *out) {
 inline Error validateManifestSemantics(const uint8_t *m, const Manifest &mf,
                                        uint32_t currentBuild) {
   if (getU32(m + 8) != TARGET_ID) return ERR_BAD_TARGET;
-  if (getU32(m + 24) != ACTUATOR_PROTOCOL_VERSION) return ERR_MALFORMED;
+  if (getU32(m + 24) != MANIFEST_PROTOCOL_VERSION) return ERR_MALFORMED;
   if (mf.imageSize == 0) return ERR_SIZE;
   if (mf.imageSize > MAX_IMAGE_SIZE) return ERR_TOO_LARGE;
   if (mf.build <= currentBuild) return ERR_DOWNGRADE_OR_SAME;
@@ -354,8 +359,8 @@ class Engine {
   }
   bool sessionActive() const { return inhibited() && state_ != STATE_APPLYING; }
 
-  // activity = any actuator activity the sketch can see (pump commanded or
-  // actual, valve applying or in apply/auto mode, bench mode). Only BEGIN
+  // activity = any actuator activity the sketch can see (pump, mode, coil,
+  // release in progress, possibly trapped vacuum, bench mode). Only BEGIN
   // consults it; once a session is accepted the inhibit holds outputs safe.
   void handle(const uint8_t *d, size_t n, uint32_t now, bool activity) {
     if (sessionActive()) lastActivityMs_ = now;  // any UPDATE write is activity
@@ -397,7 +402,7 @@ class Engine {
     if (!sessionActive()) return;
     uint32_t limit = (state_ == STATE_RECEIVING_MANIFEST)
                          ? MANIFEST_TIMEOUT_MS : IMAGE_TIMEOUT_MS;
-    if (now - lastActivityMs_ > limit) fail(ERR_TIMEOUT);
+    if ((int32_t)(now - lastActivityMs_) > (int32_t)limit) fail(ERR_TIMEOUT);
   }
 
   void onDisconnect() {

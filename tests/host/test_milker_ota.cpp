@@ -126,7 +126,10 @@ int main() {
   CHECK(info[0] == 1 && info[1] == 0x0B);  // staged+sig+usb, not configured
   CHECK(info[2] == 1 && info[3] == 1 && info[4] == 0 && info[5] == 0);
   CHECK(getU32(info + 6) == 1 && getU32(info + 10) == TARGET_ID);
-  CHECK(getU16(info + 22) == 1 && getU16(info + 24) == 64 && getU16(info + 26) == 1);
+  CHECK(getU16(info + 22) == 2 && getU16(info + 24) == 64 && getU16(info + 26) == 1);
+  // INFO actuator protocol is 2 (spec 003); the manifest protocol field
+  // stays 1 by the pinned contract (package() below still sends 1, and a
+  // manifest claiming 2 is refused in the manifest-refusal tests).
   for (int i = 14; i < 22; i++) CHECK(info[i] == 0);
   for (int i = 28; i < 32; i++) CHECK(info[i] == 0);
   parseBuildId("a1B2c3D4", id.buildId); id.configured = true;
@@ -254,7 +257,7 @@ int main() {
   // BEGIN again from FAILED works (no CLEAR ceremony required).
   { Fake f; Engine e(1, true, hooks(&f)); beginPkg(e, pkg); e.onDisconnect();
     beginPkg(e, pkg, 5000); CHECK(e.state() == STATE_RECEIVING_MANIFEST); }
-  // Millis wraparound: inactivity math is unsigned.
+  // Millis wraparound: inactivity math is signed-difference.
   { Fake f; Engine e(1, true, hooks(&f)); beginPkg(e, pkg, 0xFFFFF000UL);
     e.tick((uint32_t)(0xFFFFF000UL + 60000UL)); CHECK(e.inhibited()); }
 

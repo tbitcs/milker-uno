@@ -1,5 +1,7 @@
 # Feature Specification: MILKER-UNO Firmware v1
 
+> **Amended by spec 003 (2026-12-11):** the v1 vent/parallel/85%/pin-init model below is history. Protocol v2, active suction/blow, 100% clamp, and safe pin init are in specs/003-active-suction-blow/. MILKER-VENT-001 is reframed there and in aee-claims.json.
+
 **Feature Branch**: `001-milker-uno-firmware`
 
 **Created**: 2026-12-09 (baseline capture of the as-built firmware)

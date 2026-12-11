@@ -1,49 +1,60 @@
 #!/usr/bin/env python3
 """Regression: Channel B timestamp inversion (bench-proven 2026-12-11).
 
-Loop captured now=11023 ms; setValveOutput recorded applyStartMs with a
-fresh millis()=11027; unsigned now-start wrapped to ~49 days and the 20 s
-interlock forced vent in the same iteration. The sketch cannot be host-
-compiled without contorting it, so this pins the source pattern (it fails
-on the old code) and checks the signed arithmetic the pattern implements.
-Hardware evidence (diagnostic full firmware, not this OTA build): held
-D11=1 / A1=119 / faults=0x00, then A1=0 off. No physical venting claimed.
+Loop captured now=11023 ms; the old setValveOutput recorded the apply
+start with a fresh millis()=11027; unsigned now-start wrapped to ~49
+days and the 20 s interlock forced the output off in the same iteration.
+Protocol v2 moved the logic into milker_actuator.h, where
+tests/host/test_milker_actuator.cpp exercises the real state machine at
+this exact inversion, at millis()==0, and across wrap. This file pins
+the source discipline the logic tests cannot see: caller timestamps
+only, signed elapsed, explicit timer state (no 0 sentinels), safe pin
+init after pinMode, and enable-first coil switching.
 """
 import pathlib, re, sys
 R = pathlib.Path(__file__).resolve().parents[2]
 ino = (R / "firmware/milker_uno_r4/milker_uno_r4.ino").read_text()
+hdr = (R / "firmware/milker_uno_r4/milker_actuator.h").read_text()
 fails = []
 def chk(name, cond):
     if not cond: fails.append(name)
 
-chk("takes caller timestamp",
-    "static void setValveOutput(bool apply, uint32_t now = millis())" in ino)
-chk("records caller timestamp", "if (applyStartMs == 0) applyStartMs = now;" in ino)
-chk("never fresh millis for start", "applyStartMs = millis()" not in ino)
-chk("only apply call passes loop now",
-    re.findall(r"setValveOutput\(true[^)]*\)", ino) == ["setValveOutput(true, now)"])
-chk("signed elapsed cap",
-    "(int32_t)(now - applyStartMs) >= (int32_t)MAX_VALVE_APPLY_MS" in ino)
-chk("no unsigned cap", not re.search(r"^\s*now - applyStartMs >=", ino, re.M))
-# OTA inhibit / running-open must still veto apply before the output call.
-_veto = "if (runningOpenLatched || otaEngine.inhibited()) wantApply = false;"
-chk("inhibit veto before apply",
-    _veto in ino and "setValveOutput(true, now)" in ino
-    and ino.index(_veto) < ino.index("setValveOutput(true, now)"))
-# Every other call site de-energizes (STOP/dead-man/disconnect/OTA/sensor).
-calls = re.findall(r"setValveOutput\((\w+)", ino)
-chk("call sites", calls.count("true") == 1 and calls.count("false") >= 3)
+chk("pure header never reads a clock", "millis()" not in hdr.replace("millis() wrap", ""))
+chk("signed elapsed helper", "return (int32_t)(now - start);" in hdr)
+chk("coil stamped with caller time", "coilSinceMs_ = now;" in hdr)
+chk("no 0-sentinel timers",
+    not re.search(r"(StartMs|SinceMs|UntilMs)_? (==|!=) 0", hdr + ino))
+chk("explicit timer state", all(x in hdr for x in (
+    "pumpRunActive_", "releaseActive_", "suctionLockoutActive_",
+    "pumpLockoutActive_", "lastWriteValid_", "lastRampValid_")))
+chk("no unsigned elapsed in sketch",
+    not re.search(r"\bnow - \w+(Ms|Ms_) [<>]", ino))
+order = [ino.index(x) for x in (
+    "pinMode(PIN_VALVE, OUTPUT);",
+    "digitalWrite(PIN_VALVE, LOW);        // Channel B enable low first",
+    "pinMode(PIN_PUMP_DIR, OUTPUT);",
+    "digitalWrite(PIN_PUMP_DIR, HIGH);    // explicitly AFTER pinMode",
+    "pinMode(PIN_VALVE_DIR, OUTPUT);",
+    "digitalWrite(PIN_VALVE_DIR, LOW);    // explicitly AFTER pinMode")]
+chk("safe pin init order", order == sorted(order))
+chk("no pre-pinMode latch writes",
+    "digitalWrite(PIN_PUMP_DIR, HIGH);\n  pinMode" not in ino)
+sync = ino[ino.index("static void syncOutputs()"):ino.index("static void setFan")]
+chk("enable-first coil switch",
+    sync.index("digitalWrite(PIN_VALVE, LOW);")
+    < sync.index("digitalWrite(PIN_VALVE_DIR,")
+    < sync.index("digitalWrite(PIN_VALVE, HIGH);"))
+chk("suction HIGH blow LOW", "COIL_SUCTION ? HIGH : LOW" in sync)
+chk("no boot blow", "NO boot blow" in ino and "commandValve(2" not in ino)
 
-def s32(x):  # (int32_t)(uint32 subtraction)
+def s32(x):
     x &= 0xFFFFFFFF
     return x - 0x100000000 if x >= 0x80000000 else x
 CAP = 20000
 chk("old unsigned would trip", ((11023 - 11027) & 0xFFFFFFFF) >= CAP)
 chk("inversion does not trip", s32(11023 - 11027) < CAP)
-chk("same-ms start does not trip", s32(11023 - 11023) < CAP)
-chk("19.999s holds", s32(31022 - 11023) < CAP)
 chk("20s trips", s32(31023 - 11023) >= CAP)
-chk("millis wrap trips at 20s", s32(15000 - 0xFFFFEC78) >= CAP)  # start 5s pre-wrap
+chk("millis wrap trips at 20s", s32(15000 - 0xFFFFEC78) >= CAP)
 
-print(f"{'FAIL ' + ', '.join(fails) if fails else 'valve timestamp OK (14 checks)'}")
+print(f"{'FAIL ' + ', '.join(fails) if fails else 'valve timestamp OK (15 checks)'}")
 sys.exit(1 if fails else 0)

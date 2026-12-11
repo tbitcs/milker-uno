@@ -24,7 +24,7 @@ Inside the box, stock:
 | **ZX-017 "Mini PWM Controller"** | NE555-based PWM module with a panel knob. Its output pair lands directly on the pump motor. The knob sets pump duty = suction strength. |
 | **YF-15 cycle timer** | Panel module (STC 8H1K28 MCU) with two 3-digit displays and two knobs: run time and stop time. This is the pulse-pattern control. |
 | **PWM trigger module** | A generic MOSFET trigger board (the taped board). The YF-15's factory-soldered signal cable lands on its PWM input; its output switches the solenoid coils. Nobody touches that solder joint — the whole module comes out. |
-| **Two solenoid valves** | Under the white manifold block: a **vacuum valve** (red lead pair) and a **vent valve** (yellow lead pair). Stock, both pairs are driven in parallel from the single trigger-module output. The pump makes vacuum; the valves switch the sleeve line between vacuum and vent, which is what a pulse actually is on this machine. |
+| **Two solenoid valves** | Under the white manifold block: **red = suction** and **yellow = blow/pressure** (proven 2026-12-11, twice). No passive vent is proven; the conversion drives them mutually exclusively from Channel B (see §4), never in parallel. |
 | **12V fan** | FEN121SUN on the reference unit. Stock, it is wired straight across the DC inlet — it runs whenever the adapter is plugged in, switched or not. |
 | **Red rocker switch** | Stock, it sits in the ZX-017's negative leg: it gates only the pump chain. A separate side-panel switch also feeds the ZX-017. |
 | **Pneumatics** | Silicone hose from the pump head to the manifold; brass barb out of the manifold to the sleeve. |
@@ -129,17 +129,15 @@ for all of it.
 
 ### Solenoid valves — shield Channel B
 
-- **Both coil pairs land in parallel on the Channel B output screw
-  terminals** — the red pair (vacuum valve) and the yellow pair
-  (vent valve), one lead of each coil on each screw, exactly as the
-  stock trigger module drove them. Solenoid coils are
-  polarity-agnostic; the only wiring error that matters is both
-  leads of one coil ending up on the same screw.
-- Combined draw of both coils is roughly **0.8A**, within the
-  channel's 2A rating. The shield's onboard diodes handle the coils'
-  flyback.
-- Firmware side: PWM on **D11** (driven on/off, not modulated),
-  direction on **D13** held HIGH, brake on **D8** held LOW.
+- **Red coil (suction): one lead on B+, the other on GND.** D13 HIGH
+  selects it. **Yellow coil (blow/pressure): one lead on B-, the other
+  on GND.** D13 LOW selects it. D11 is the Channel B enable, D8 brake
+  LOW, and firmware switches enable-first so the coils can never
+  overlap. Never wire the pairs in parallel; that model was wrong.
+- Coils-off is **hold**, not a release. The screw-plugged right
+  manifold barb is likely the common-gallery end, unproven, left alone.
+- Coil returns to GND bypass the shield current sense; A0/A1 are
+  product-unimplemented.
 
 ### Fan — relay module on D7
 
@@ -211,31 +209,19 @@ open to your fingertip at the barb. Do not skip ahead: each step's
 expected result is the evidence the next step stands on.
 
 **Step 0 — before power.** Wiring per §4, rocker off, adapter
-unplugged. One honest flag before you start: the design's safe state
-rests on the vent valve being open at rest (coils off = sleeve
-vented), and on the reference unit the power-off blow test below did
-**not** confirm it — the barb did not breathe freely in any state,
-with the stock hoses untouched and the machine previously working
-stock. Treat that test as information, not a gate; the powered
-pull-and-release test in step 5 is the one that settles the vent
-model. See the repo status in [README.md](README.md).
+unplugged. No passive vent is proven: coils-off is hold, boot does not
+blow, and power-loss trapped vacuum needs the manual dump/relief path
+still open in TODO.md. Manual suction/blow selection is proven; the
+timed product release is what step 5 must prove on a given unit.
 
 **Step 1 — power-on checks (no commands sent).** Plug in, rocker on:
-
-- The **fan spins immediately** — the relay is released at boot and
-  the fan runs through its NC contact. Silent fan at power-up means
-  the relay wiring is wrong; stop and fix §4 before continuing.
-- The **pump is silent** — D3 idles at 0.
-- **No solenoid click** — both coils are de-energized at boot.
-- Power off again and blow into the sleeve barb: per the design it
-  should breathe freely. Record what yours does either way (see
-  step 0's flag).
+fan spins immediately, pump silent, no solenoid click, no boot blow.
 
 **Step 2 — BLE check.** Flash per §5 if you have not. With any BLE
 scanner app, confirm the device advertises as **MILKER-UNO**, read
 CAPS, and confirm the default build's bytes:
-`01 55 EE 02 20 4E 00` (protocol v1, max duty 85, dead-man 750 ms,
-max valve apply 20000 ms, no sensor). A last byte of `04` means a
+`02 64 EE 02 20 4E 08` (protocol v2, max duty 100, dead-man 750 ms,
+max suction 20000 ms, active release). A last byte of `0C` means a
 vacuum-sensor build. The full protocol is
 [firmware/README.md](firmware/README.md); third-party client
 integration is [docs/BLE-INTEGRATION.md](docs/BLE-INTEGRATION.md).
@@ -248,11 +234,12 @@ Bench mode prints nothing on its own; status appears only when you
 send `s`, one line per request:
 
 ```
-STATUS pump=0% valve=vent fan=on faults=0x00 uptime=12s
+STATUS pump=0% mode=off coil=off fan=on flags=0x00 uptime=12s
 ```
 
-Commands: `p N` pump duty · `v 0` vent · `v 1` apply · `f 0`/`f 1`
-fan override · `s` status · `x` stop everything and exit bench mode.
+Commands: `p N` pump duty · `v 0` off/hold · `v 1` suction ·
+`v 2` blow · `v 3` auto · `f 0`/`f 1` fan override · `s` status ·
+`x` release if trapped, else stop, and exit bench mode.
 Every interlock stays active in bench mode, and the dead-man window
 widens to 30 s (any bench command refreshes it).
 
@@ -260,29 +247,19 @@ widens to 30 s (any bench command refreshes it).
 growly sound at low PWM duty is normal for this motor/driver pair).
 Check direction at the barb: it must **suck**, not blow. If it blows,
 stop, and swap the two Channel A leads (§8) — then re-check.
-`p 85`: near-normal full sound, slightly softer than stock from the
-L298 drop. Watch for UNO resets or BLE drops at pump start; if they
-appear, that is the fallback case in firmware/README.md's bench
-notes (cut the Vin-connect jumper, restore the filtered UNO feed). `p 0`, then `p 100` and send `s`:
-the status must read **85%** — the clamp working.
+`p 100`: full commanded duty (the clamp is 100%, owner ruling),
+slightly softer than stock from the L298 drop. Watch for UNO resets
+or BLE drops at pump start; if they appear, that is the fallback case
+in firmware/README.md's bench notes. `s` must read **100%**.
 
-**Step 5 — valves and the vent model.** `v 1`: both coils click,
-the valve applies. Put a fingertip over the barb with the pump
-running (`p 30` first): it should hold. Now the decisive test —
-**powered pull-and-release**: with vacuum held, send `v 0`.
-
-- Fingertip **releases** on `v 0` → the vent rests open; the
-  design's safe-state model is correct as built.
-- Fingertip **stays held** after `v 0` and releases only while the
-  valve is driven with the pump off → your vent valve is
-  energized-to-open. The firmware safe state must then be rewritten
-  so STOP, dead-man, and disconnect actively drive the vent open
-  for a few seconds instead of just cutting coil power. (Total power
-  loss traps vacuum either way, as it did stock; breaking the sleeve
-  seal by hand is the backstop.)
-
-Then hold `v 1` and wait: at **20 s** the firmware must force a vent
-for at least 2 s, and `s` during that window shows **faults=0x04**.
+**Step 5 — suction, hold, and the active release.** `p 30`, then
+`v 1`: red coil, fingertip at the barb should hold and STATUS flags
+show 0x10 (possibly trapped). `v 0` is hold: expect no claimed
+release. `v 2` is yellow blow. Then repeat suction and send `x` (or
+STOP from a client): firmware must run a 2 s blow at 100% pump, then
+all off. **Time that physical release and record it** — manual
+selection is proven, product release timing is not until this runs.
+Hold `v 1` for 20 s: release, then a 2 s suction lockout (0x04).
 
 **Step 6 — fan relay direction.** `f 0` must stop the fan and
 `f 1` must start it. If they behave reversed, the relay module's
@@ -290,47 +267,38 @@ trigger jumper is not on HIGH (or COM/NC are swapped) — fix §4's
 wiring, not the firmware. `x` clears the override.
 
 **Step 7 — dead-man.** Enter bench mode again, `p 30`, then send
-nothing. Within **30 s** the machine must safe itself: pump stops,
-valve vents. The BLE dead-man (750 ms) is EdgeLab's side of the same
+nothing. Within **30 s** it must release actively if trapped, else
+stop. The BLE dead-man (750 ms) is EdgeLab's side of the same
 contract and is exercised from the app.
 
-A clean bring-up ends with every `s` line at **faults=0x00** at rest.
+A clean bring-up ends with every `s` line at **flags=0x00** at rest.
 
 ## 7. Safety model
 
-One sentence: **the safe state is pump off, valve vented, and every
-failure path lands there.** Boot, reset, radio loss, BLE disconnect,
-dead-man expiry, STOP, and every fault all end in that state, and the
-boot code writes every output latch to its safe level before enabling
-the pin, so there is no glitch at power-up. The fan is the mirror
-image: it defaults **on** (relay released, NC contact) so a dead or
-booting Arduino can never leave the machine uncooled.
+No passive vent is proven, so the model is active: trapped vacuum is
+tracked from suction until at least 2 s continuous blow, and STOP,
+dead-man, disconnect, bench exit, and limit trips run a nonblocking
+2 s yellow blow at 100% pump if trapped, else all off. Commands during
+a release are ignored; STOP never cancels it. Priority: emergency
+release > lockouts/limits > host commands. Boot/reset is outputs off
+with no boot blow (enables low first, directions written after
+pinMode, D12 HIGH); power-loss trapped vacuum and manual dump/relief
+remain residual hardware items. The fan defaults on through the NC
+relay.
 
-Firmware-enforced limits (constants at the top of the sketch; CAPS
-is built from the same constants, so a host always reads the values
-actually in force):
+| Limit | Behavior |
+| ----- | -------- |
+| Pump 100%, slew 50/100 ms | Clamp; release/all-off bypass slew |
+| Suction 20 s | Release + 2 s suction lockout |
+| Blow 10 s | Coil and mode off |
+| Pump 180 s | Release first if trapped, then 15 s lockout |
+| Dead-man 750 ms / 30 s bench | Trapped counts as activity |
+| Running-open (sensor) | Latch, release if trapped |
+| Fan | Activity/release + 90 s |
 
-| Limit | Value | Behavior |
-| ----- | ----- | -------- |
-| Max pump duty | 85% | Commands above 85 are clamped, never rejected |
-| Slew limit | 50 points per 100 ms | Applied duty ramps; STOP / dead-man / disconnect / faults bypass the ramp and cut instantly |
-| Max continuous pump run | 180 s | Forced stop, then a 15 s lockout (STATUS fault bit 0x02) |
-| Max continuous valve apply | 20 s | Forced vent for at least 2 s (fault bit 0x04 during the window) |
-| Dead-man | 750 ms (BLE) / 30 s (bench) | No control write inside the window → pump 0, valve vented, auto-cycle cleared |
-| BLE disconnect | immediate | Same safe state, no host action needed or possible |
-| Fan cooldown | 90 s | Fan runs during activity and 90 s after, then is held off |
-
-Hardware layers outside the firmware: the red rocker in the +12V
-trunk kills everything in the box; the L298P's thermal shutdown
-backs up the 2A-per-channel ceiling. With the optional vacuum sensor
-fitted, one more layer exists: pump at ≥70% for over 3 s with vacuum
-under 2 kPa (line open or disconnected) stops the pump, vents, and
-latches fault bit 0x01 until a STOP acknowledges it.
-
-The one assumption in this model still awaiting its bench proof is
-the vent valve's rest state — §6 step 5 settles it, and until it is
-run on a given unit, treat "valve vented" as "coils de-energized"
-and know the difference matters exactly in the power-loss case.
+Hardware layers: the rocker kills the +12V trunk; L298P thermal
+shutdown backs up the 2A ceiling. Product release timing is not
+hardware-proven until §6 step 5 runs on the unit.
 
 ## 8. Adapting to a variant unit
 
@@ -339,25 +307,19 @@ electronics and firmware actually assume is: a 12V brushed pump, one
 or two 12V solenoid air valves, a 12V fan, and a 12V supply. Variants
 sort out as follows.
 
-**Single-coil machines.** Some units carry one 3-way valve on a
-single coil pair instead of two coils. Land the single pair on
-Channel B alone; the firmware is unchanged (VALVE still means vent /
-apply / auto-cycle). Draw is roughly half (~0.4A). The §6 step 5
-pull-and-release test matters even more here: a single 3-way valve's
-rest state *is* the safe-state question.
-
-**Coils driven separately in stock.** If your unit's stock
-electronics drive the two coils from two outputs, you can still
-parallel them on Channel B provided the combined draw stays under
-the 2A ceiling. Measure each coil: power off, meter across the coil
-leads, current at 12V is 12 ÷ resistance. Sum the two; the reference
-unit's pair totals about 0.8A.
+**Variant valves.** This firmware assumes the proven reference
+arrangement: red suction on B+/GND, yellow blow on B-/GND, mutually
+exclusive, no passive vent. A single-coil or differently plumbed unit
+is a different pneumatic design, not a wiring variant: prove suction,
+blow, hold, and release on the bench and change the firmware model
+deliberately before use. Never parallel coils to make an unknown unit
+fit.
 
 **A different pump.** Two numbers decide fit: voltage (the design is
 12V throughout) and **stall current against the 2A channel ceiling**.
 Measure stall current or trust a nameplate that states it; a pump
 whose stall exceeds ~2A will thermal-cycle the shield. Your options,
-in order: lower `MAX_PUMP_DUTY` in the sketch (stall current falls
+in order: lower `MAX_PUMP_DUTY` in milker_actuator.h (stall current falls
 with duty on a brushed motor, and CAPS follows the constant
 automatically), or accept that this shield is the wrong driver for
 that pump — a bigger H-bridge is a different build, not a variant of
@@ -377,16 +339,10 @@ top of the sketch and re-verify the boot-state table in
 [firmware/README.md](firmware/README.md) against your board — in
 particular that your driver's inputs idle safe while the UNO boots.
 
-**Limits you may legitimately tune.** All in the constants block at
-the top of the sketch: `MAX_PUMP_DUTY` (85), `SLEW_PP_PER_100MS`
-(50), `MAX_PUMP_RUN_MS` (180 s), `PUMP_LOCKOUT_MS` (15 s),
-`MAX_VALVE_APPLY_MS` (20 s), `MIN_VALVE_VENT_MS` (2 s),
-`DEADMAN_MS` (750), `FAN_COOLDOWN_MS` (90 s). Change the constant,
-recompile, reflash — CAPS is generated from the same constants, so
-hosts pick up the new limits on the next connect with no protocol
-change. Do not raise the valve apply or pump run limits casually:
-they are the thermal and tissue-safety envelope of the machine, not
-performance settings.
+**Limits.** They live in `milker_actuator.h` and CAPS follows the
+constants, but protocol v2 is pinned with EdgeLab: changing a limit is
+a protocol change, not a local tune. Do not raise suction, blow, or
+pump-run limits casually.
 
 ## 9. Building from scratch (no donor unit)
 
@@ -409,14 +365,14 @@ enclosure cannot hold.
 | Function | What to source | The spec that matters |
 | -------- | -------------- | --------------------- |
 | Vacuum pump | 12V brushed diaphragm vacuum pump, same class as the HQ-12V-23L-Z | 12V; **stall current under the 2A Channel A ceiling** (§8); diaphragm head (oil-free, tolerant of the duty cycle) |
-| Vacuum valve | 12V solenoid air valve, 2-way, normally closed | 12V coil; sits between pump and sleeve line; opens when energized |
-| Vent valve | 12V solenoid air valve, 2-way, **normally open** | 12V coil; sits between sleeve line and atmosphere; open when de-energized — this rest state is the design's safe state (§6 step 5 verifies it on your actual valve) |
+| Suction valve | 12V solenoid air valve | Red coil in the reference build, B+/GND; prove it makes suction |
+| Blow valve | 12V solenoid air valve | Yellow coil, B-/GND; active blow is the release. Add a manual dump/relief for power loss |
 | Fan | 12V fan sized to your enclosure | 12V, 2-wire; it is switched on/off, never PWM-chopped |
 | Sleeve / cylinder | Your choice | See below — this is the scratch builder's real decision |
 | Hose hardware | Silicone vacuum hose, brass barb fittings to suit, hose tee if you plan the vacuum sensor later | Barbs and hose IDs must match across pump, valves, manifold, and sleeve |
-| Manifold | A small manifold block or an equivalent tee arrangement | Joins four things: pump line, vacuum valve, vent valve, sleeve barb. The donor unit's white block does this in one molding; from scratch, a drilled block or a tee tree does the same job uglier |
+| Manifold | A small manifold block or an equivalent tee arrangement | Joins four things: pump line, suction valve, blow valve, sleeve barb. The donor unit's white block does this in one molding; from scratch, a drilled block or a tee tree does the same job uglier |
 | Enclosure | Any vented enclosure that fits the UNO + shield stack, pump, and valves | Ventilation for the fan to move air through; the fan is not decorative |
-| Power supply | 12V DC adapter, **3A** (wall adapter of the SPF-1203 class), with a DC inlet socket to match its plug | 12V / 3A is the whole machine's budget: pump + both coils + fan + UNO inside 36W |
+| Power supply | 12V DC adapter, **3A** (wall adapter of the SPF-1203 class), with a DC inlet socket to match its plug | 12V / 3A is the whole machine's budget: pump + one coil at a time + fan + UNO inside 36W |
 | Master switch | Red rocker switch (or any panel switch), rated ≥3A at 12V DC | Goes in the +12V trunk per §4 |
 
 Plus the identical electronics from §2: UNO R4 WiFi, official Motor
@@ -428,23 +384,15 @@ Shield Rev3, Songle SRD-05VDC relay module, wire and terminals.
   cylinder it mounts in are a matched, personal-fit choice; nothing
   in the electronics cares. Source what fits the user, and make sure
   its hose barb matches your hose ID.
-- **The manifold.** There is no off-the-shelf equivalent of the
-  donor's molded block. A tee tree (pump → tee → sleeve, vacuum
-  valve on one branch, vent valve venting the sleeve line on
-  another) is functionally identical; keep hose runs short and every
-  joint barb-clamped, because every leak is vacuum you paid current
-  for.
-- **Valve selection.** The two-valve arrangement (one NC vacuum
-  valve, one NO vent valve, coils in parallel on Channel B) mirrors
-  the donor. A single 3-way solenoid valve is the alternative
-  (§8); pick it knowingly, since its rest state defines your
-  safe state.
+- **The manifold and valves.** There is no off-the-shelf equivalent
+  of the donor block, and the reference pneumatics are only partly
+  mapped (screw-plugged right barb likely the common-gallery end,
+  unproven). A scratch build must prove suction, blow, hold, timed
+  release, and a manual dump/relief on its own parts; do not copy the
+  wiring and assume the pneumatics followed.
 
 ### Convergence
 
-From the switched bus onward there is only one build: wire per §4
-(pump on Channel A, coil pair(s) in parallel on Channel B, fan
-through the relay's NC contact), flash per §5, and run the §6
-bring-up in order — including step 5, which on a scratch build is
-not a formality: you chose the vent valve, so you prove its rest
-state.
+Electronics wire per §4 (pump Channel A; red B+/GND, yellow B-/GND;
+fan through the relay NC), flash per §5, and run §6 in order. Step 5
+is the acceptance test, not a formality.

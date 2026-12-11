@@ -2,8 +2,8 @@
 
 Firmware for the Arduino UNO R4 WiFi that drives the stroker interface
 through the official **Arduino Motor Shield** (L298P) stacked on the UNO:
-shield Channel A runs the pump motor, shield Channel B switches the two
-solenoid valve coils (wired in parallel), and a Songle relay module
+shield Channel A runs the pump motor, shield Channel B selects one of the
+two solenoid coils (red suction or yellow blow, never both), and a Songle relay module
 gates the fan. The board
 is a **dumb actuator with interlocks**. All session and edging
 intelligence lives in EdgeLab (the host app); this firmware applies
@@ -15,7 +15,9 @@ The radio runs **BLE only**. WiFi is never started (the UNO R4's ESP32-S3
 radio cannot run WiFi and BLE at the same time, and EdgeLab already
 terminates all BLE links through its native bridge).
 
-Source: `milker_uno_r4/milker_uno_r4.ino` (single sketch, ArduinoBLE).
+Source: `milker_uno_r4/milker_uno_r4.ino` plus the pure, host-tested
+`milker_actuator.h` (protocol v2 state machine) and `milker_ota.h`.
+Spec: `specs/003-active-suction-blow/`.
 
 ## Hardware
 
@@ -23,15 +25,16 @@ The consolidated build is the UNO + Motor Shield stack and minimal
 wiring. The shield's two H-bridge channels are the only power stages.
 
 - **Channel A → pump motor.** PWM on D3, direction on D12, brake on D9.
-- **Channel B → solenoid valve coils (two, in parallel).** The machine
-  has two solenoid valves — a vacuum valve and a vent valve — whose
-  lead pairs (one red pair, one yellow pair) are wired in parallel
-  onto Channel B, exactly as the stock trigger module drove them.
-  PWM on D11 (driven on/off), direction on D13, brake on D8. Combined
-  coil draw is roughly 0.8 A, within the channel's 2 A rating, and the
-  shield's onboard diodes handle the coils' flyback. The vent valve
-  is **normally open**: with both coils de-energized the sleeve vents,
-  which is what the safe state relies on.
+- **Channel B → two solenoid coils, mutually exclusive.** Proven on
+  the owner's bench 2026-12-11, twice: **red = suction**, one lead on
+  B+ and the other on GND, D13 HIGH selects it; **yellow =
+  blow/pressure**, B-/GND, D13 LOW. D11 is the enable, D8 brake LOW.
+  No passive vent is proven and parallel drive was wrong: coils-off
+  is **hold**, and releasing possibly trapped vacuum is an active
+  2 s blow at 100% pump. Manual blow selection is proven; the timed
+  product release is **not hardware-proven yet**. The screw-plugged
+  right manifold barb is likely the common-gallery end, unproven,
+  left alone.
 - **Fan → D7** through the owner's Songle SRD-05VDC relay module
   (wiring below).
 - **Power:** the 12V bus lands on the shield's **Vin screw terminal**;
@@ -68,12 +71,12 @@ All shield pins are fixed by the shield's routing.
 | D3  | Pump PWM (out, shield Ch A) | `analogWrite` duty maps directly to pump duty 0–100%. Firmware zeroes D3 first thing in `setup()`. |
 | D12 | Pump direction (out, shield Ch A) | Set HIGH once at init, never touched again. Direction is a bench-verified constant — see the bench notes. |
 | D9  | Pump brake (out, shield Ch A) | Set LOW once at init (brake released), never touched again. |
-| D11 | Valve PWM (out, shield Ch B) | Driven as an on/off output: 255 = both solenoid coils energized (vacuum valve open, vent valve closed) = applies vacuum; 0 = coils released and the normally-open vent valve vents. Both coils are wired in parallel on this channel. 0 (vented) is the safe state and the boot default. |
-| D13 | Valve direction (out, shield Ch B) | Set HIGH once at init, never touched again. |
+| D11 | Channel B enable (out) | Digital. Low = no coil driven. Switching is enable-first: D11 low, D13 select, D11 high, so coils never overlap. |
+| D13 | Coil select (out, shield Ch B) | HIGH = red/suction, LOW = yellow/blow, only changed with D11 low. |
 | D8  | Valve brake (out, shield Ch B) | Set LOW once at init (brake released), never touched again. |
-| D7  | Fan relay (out) | Drives the Songle relay module's IN (HIGH-level trigger). The fan's +12V lead runs through the relay's NC contact, so D7 LOW = relay released = fan **on** (default and safe state — a dead or booting Arduino leaves the fan running); D7 HIGH = relay energized = fan held **off**. Fan runs whenever pump duty > 0 or the valve is applying, plus a 90 s cooldown tail after the last activity, then is held off. |
-| A0  | Shield Ch A current sense | **Not used.** The owner declined pump current measurement; the firmware never configures or reads this pin. |
-| A1  | Shield Ch B current sense | **Not used**, and must not be used as an input — the shield actively drives it. |
+| D7  | Fan relay (out) | Drives the Songle relay module's IN (HIGH-level trigger). The fan's +12V lead runs through the relay's NC contact, so D7 LOW = relay released = fan **on** (default and safe state — a dead or booting Arduino leaves the fan running); D7 HIGH = relay energized = fan held **off**. Fan runs during pump/coil activity and any release, plus a 90 s cooldown tail, then is held off. |
+| A0  | Shield Ch A current sense | **Product-unimplemented.** The firmware never configures or reads this pin. |
+| A1  | Shield Ch B current sense | **Product-unimplemented** (coil returns go to GND and bypass shield sense anyway); never configured or read. |
 | A2  | Unused | EMG is a planned future add-on on this pin; the board is not connected in this build. The firmware never configures or reads this pin. |
 | A3  | Unused | The CJMCU-36 / MPXV7002DP aux pressure board was removed from the design. The firmware never configures or reads this pin. |
 | A4 / A5 | I2C SDA / SCL | Optional vacuum sensor only (see below). |
@@ -81,28 +84,25 @@ All shield pins are fixed by the shield's routing.
 
 ## Boot state
 
-The safe-init block is the first code in `setup()`, before Serial or
-BLE init. Every output latch is written **before** its `pinMode`, so
-no pin ever drives a stale level. Before `setup()` runs at all (reset,
-bootloader) the pins float as inputs; during that window the loads are
-held at idle by the hardware defaults — the motor shield's channel
-inputs idle low, and the fan relay is released — and the states the
-firmware establishes are the same states, so there is no glitch at the
-hand-off.
+The Renesas core's `pinMode` resets a prior output latch (bench
+2026-12-11: D12/D13 written HIGH before `pinMode` read back LOW), so
+setup() makes the enables outputs and drives them LOW first, then
+brakes and fan, and writes the directions explicitly **after**
+`pinMode` (D12 HIGH, D13 LOW with D11 low). Boot/reset is outputs off
+with **no boot blow**. Power-loss trapped vacuum and a manual
+dump/relief path remain residual hardware items: firmware cannot
+release vacuum with no power and does not guess on power-up. Before
+setup() the pins float, shield inputs idle low, and the fan relay is
+released (fan ON). A0/A1/A2/A3 are never configured.
 
-| Pin | Function | State at boot | Why it is safe |
-| --- | -------- | ------------- | -------------- |
-| D3 | Pump PWM | LOW (analogWrite 0) | Pump off — no drive to Channel A |
-| D11 | Valve PWM | LOW (analogWrite 0) | Both solenoid coils de-energized; the normally-open vent valve vents the sleeve |
-| D12 | Pump direction | HIGH | Direction is a constant; with the PWM at 0 the bridge output is off regardless of direction |
-| D13 | Valve direction | HIGH | Same: direction is inert while the channel PWM is 0 |
-| D9 | Pump brake | LOW (released) | With the PWM at 0 there is no drive either way; released is the running configuration, set once and never touched again |
-| D8 | Valve brake | LOW (released) | Same as D9 |
-| D7 | Fan relay IN | LOW | Relay released → the fan runs through the NC contact. Cooling is the safe default: a dead or booting Arduino leaves the fan on |
-| A2 | Unused | Never configured | EMG is a planned future add-on on this pin; nothing is connected |
-| A0 | Shield Ch A current sense | Never configured | Shield-driven sense output; the firmware ignores it |
-| A1 | Shield Ch B current sense | Never configured | Shield-driven sense output; the firmware ignores it and never uses it as an input |
-| A3 | Unused | Never configured | The aux pressure board was removed from the design |
+| Pin | Boot state |
+| --- | ---------- |
+| D3 | LOW, pump off |
+| D11 | LOW, no coil driven (hold, not a claimed release) |
+| D12 | HIGH, written after pinMode |
+| D13 | LOW, written after pinMode, inert while D11 is low |
+| D9 / D8 | LOW, brakes released |
+| D7 | LOW, relay released, fan ON |
 
 ## BLE GATT protocol
 
@@ -125,110 +125,91 @@ One custom service; all multi-byte integers are little-endian.
 
 ### CAPS — read, 7 bytes (limits handshake)
 
-EdgeLab reads this on connect to learn the firmware's enforced limits
-and which sensor channels this build carries.
-
 | Byte | Field |
 | ---- | ----- |
-| 0 | Protocol version (1) |
-| 1 | Max pump duty, percent (85) |
+| 0 | Protocol version (2) |
+| 1 | Max pump duty, percent (100) |
 | 2–3 | Dead-man timeout, ms (uint16 LE, 750) |
-| 4–5 | Max continuous valve apply, ms (uint16 LE, 20000) |
-| 6 | Channel flags (bitfield, below) |
+| 4–5 | Max continuous suction, ms (uint16 LE, 20000) |
+| 6 | Flags: 0x04 vacuum sensor fitted, 0x08 active suction/blow release capable (0x01/0x02 retired, always 0) |
 
-Channel flags (byte 6):
-
-| Bit | Mask | Meaning |
-| --- | ---- | ------- |
-| 0 | 0x01 | Retired (was EMG present; the channel was removed for now — always 0) |
-| 1 | 0x02 | Retired (was aux pressure present; the board was removed — always 0) |
-| 2 | 0x04 | I2C vacuum sensor enabled (1 only in `VACUUM_SENSOR` builds) |
+Default bytes: `02 64 EE 02 20 4E 08` (sensor build ends `0C`).
 
 ### PUMP — write, 1 byte
 
-Commanded pump duty, 0–100 percent. Values above the max-duty limit
-(85) are **clamped, not rejected**. Writing PUMP also feeds the dead-man
-timer. The applied duty slews toward the command at the slew limit; the
-actual duty is reported in STATUS byte 0.
+Duty 0–100, clamped to 100, slewed 50 points per 100 ms. Feeds the
+dead-man unless a release is in progress, when commands are ignored.
 
 ### VALVE — write, 1 byte
 
 | Value | Meaning |
 | ----- | ------- |
-| 0 | Vent (safe state) |
-| 1 | Apply vacuum |
-| 2 | Auto-cycle using the PATTERN characteristic |
-| other | Treated as 0 (vent) |
+| 0 | Off/hold: both coils off, **no release** |
+| 1 | Suction (red) |
+| 2 | Blow (yellow) |
+| 3 | Auto suction-blow using PATTERN |
+| other | 0, never suction |
 
 ### PATTERN — write, 4 bytes
 
-| Byte | Field |
-| ---- | ----- |
-| 0–1 | Cycle period, ms (uint16 LE; minimum enforced 100) |
-| 2–3 | Apply-time per cycle, ms (uint16 LE) |
+Period u16 LE, suction ms u16 LE. Deterministic clamps:
+`period=clamp(period,400,30000)`;
+`suction=clamp(suction, max(100,period-10000), min(20000,period-100))`.
+Auto starts on suction and alternates suction/blow, never off.
+Defaults 4000/2000. Writing PATTERN in auto restarts the phase.
 
-Apply-time is clamped to the period and to the max valve apply limit
-(20000 ms). Defaults at boot: period 4000 ms, apply 2000 ms. Writing
-PATTERN while in auto-cycle mode restarts the cycle phase. Writing
-PATTERN also feeds the dead-man timer.
+### STOP — write, any byte
 
-### STOP — write, any byte (value ignored)
-
-Immediate: pump duty to 0 (no slew), valve to vent, auto-cycle cleared.
-Also acknowledges and clears a latched running-open fault.
+If vacuum may be trapped: nonblocking 2 s yellow blow with the pump
+overridden to 100%, then all off. Otherwise all off immediately.
+Commands during a release are ignored and STOP never cancels it.
+STOP acknowledges a latched running-open fault.
 
 ### STATUS — notify, 14 bytes
 
-Notified on any change, and at least every 500 ms while connected.
+On change, and at least every 500 ms while connected.
 
 | Byte | Field |
 | ---- | ----- |
-| 0 | Pump duty actually applied, percent (post-clamp, post-slew) |
-| 1 | Valve state: 0 = vent, 1 = apply, 2 = auto-cycle |
-| 2 | Fan state: 0 = off, 1 = on |
-| 3 | Fault / flag bits (bitfield, below) |
-| 4–7 | Uptime, seconds (uint32 LE, since boot) |
-| 8–9 | Vacuum, kPa × 10 (uint16 LE; 0 when no sensor is fitted/enabled) |
-| 10–11 | Reserved, always 0 (formerly EMG envelope; field kept for layout stability) |
-| 12–13 | Reserved, always 0 (formerly aux pressure; field kept for layout stability) |
-
-Fault / flag bits (byte 3):
-
-| Bit | Mask | Meaning |
-| --- | ---- | ------- |
-| 0 | 0x01 | Running-open fault latched (sensor builds only): pump stopped and valve vented; write STOP to clear |
-| 1 | 0x02 | Pump in post-overrun lockout (15 s) |
-| 2 | 0x04 | Valve in forced-vent window after a max-length apply |
-| 3 | 0x08 | Retired (was aux pressure saturated; the board was removed — never set) |
+| 0 | Actual pump % |
+| 1 | Commanded mode 0–3 (0 during emergency release) |
+| 2 | Fan 0/1 |
+| 3 | Flags: 0x01 running-open, 0x02 pump lockout, 0x04 suction lockout, 0x08 release active, 0x10 vacuum possibly trapped |
+| 4–7 | Uptime s, uint32 LE |
+| 8–9 | Vacuum kPa × 10, uint16 LE (0 without a sensor) |
+| 10 | Actual coil: 0 off, 1 suction, 2 blow |
+| 11–13 | Reserved 0 |
 
 ### Host obligations
 
-- **Dead-man:** while connected, EdgeLab must write PUMP, VALVE,
-  PATTERN, or STOP at least every **750 ms**. If no write arrives in
-  750 ms, the firmware sets pump 0 and vents the valve on its own. A
-  repeated PUMP write at the current value is a valid heartbeat.
-- On BLE disconnect the firmware safes itself immediately; no host
-  action is needed or possible.
-- Commands are state, not events: re-sending the same PUMP/VALVE values
-  is always safe.
+Refresh a control write inside the 750 ms dead-man window while
+anything is active **or vacuum may be trapped** — trapped hold counts
+as activity, and expiry runs the active release. Disconnect does the
+same immediately. During a release, expect commands to be ignored
+until STATUS shows it finished.
 
 ## Soft limits (firmware-enforced)
 
-Constants at the top of the sketch; changing them requires a reflash and
-a CAPS update is automatic (CAPS is built from the same constants).
+Constants and logic are in `milker_actuator.h`; CAPS is encoded from
+the same constants. Priority: **emergency release > lockouts/limits >
+host commands**. Trapped tracking: set when suction is energized,
+cleared only after at least 2 s continuous blow. A release is exempt
+from pump/blow limits. Lockout flags set at the trip; a post-release
+lockout's duration starts when the release ends.
 
-| Limit | Value | Behavior |
-| ----- | ----- | -------- |
-| Max pump duty | 85% | Commands above 85 are clamped to 85 |
-| Slew limit | 50 percentage points per 100 ms | Applied duty ramps in the main loop (0→85 in ~170 ms); STOP, dead-man, disconnect, and faults bypass the ramp and cut to 0 instantly |
-| Max continuous pump run | 180 s at any duty > 0 | Forced stop, command cleared, then 15 s lockout during which the pump target is held at 0 (fault bit 1 set) |
-| Max continuous valve apply | 20 s | Forced vent for at least 2 s before apply is allowed again (fault bit 2 set during the window); applies in auto-cycle mode too |
-| Dead-man | 750 ms without a control write while connected | Pump 0, valve vented, auto-cycle cleared |
-| BLE disconnect | immediate | Pump 0, valve vented, auto-cycle cleared |
-| Fan cooldown | 90 s | Fan keeps running 90 s after the last pump/valve activity, then is held off |
+| Limit | Behavior |
+| ----- | -------- |
+| Pump 100%, slew 50 points/100 ms | Commands clamp; release override and all-off bypass slew |
+| Suction 20 s continuous | Active release, then 2 s suction lockout (0x04) |
+| Blow 10 s continuous | Coil off, mode off |
+| Pump 180 s continuous | Release first if trapped, then 15 s lockout (0x02) |
+| Dead-man 750 ms / bench 30 s | Release if trapped, else all off |
+| Disconnect / bench exit | Release if trapped, else all off |
+| Running-open (sensor) | Latch 0x01, release if trapped, STOP acknowledges |
+| Fan | Activity/release + 90 s tail |
 
-Safe state, always: **pump off, valve vented.** Boot, reset, radio loss,
-dead-man, STOP, and every fault land there.
+Signed elapsed checks throughout and explicit timer state; no
+timestamp is a 0 sentinel.
 
 ## Future add-on
 
@@ -245,9 +226,9 @@ hose.
 
 - Pressure is exposed in STATUS bytes 8–9 (kPa × 10, suction magnitude).
 - **Running-open protection:** if pump duty is ≥ 70% for more than 3 s
-  while measured vacuum stays below 2 kPa, the firmware stops the pump,
-  vents the valve, and latches fault bit 0. The latch clears on a STOP
-  write.
+  while measured vacuum stays below 2 kPa, the firmware latches
+  0x01 and releases actively if trapped (never evaluated during a
+  release). STOP acknowledges the latch.
 - The counts-to-kPa scale constant (`SENSOR_KPA_PER_COUNT`) is set for
   the −100…0 kPa gauge variant and **must be verified against the fitted
   part at bench bring-up**; XGZP6847 variants ship in several ranges.
@@ -272,7 +253,7 @@ spec 002 hardware proofs are on record and the owner key is configured.
 - **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
   update implemented, 0x02 signature required, 0x04 configured/apply
   enabled, 0x08 USB recovery documented), semver, monotonic build,
-  target `0x23411002` (591466498), 8-byte build ID, actuator protocol 1,
+  target `0x23411002` (591466498), 8-byte build ID, actuator protocol 2,
   max chunk payload 64, update protocol 1, reserved zeros.
 - **UPDATE_STATUS** (read, 24 bytes, poll only): schema, state
   (0 idle, 1 receiving-manifest, 2 receiving-image, 3 verifying,
@@ -291,15 +272,17 @@ spec 002 hardware proofs are on record and the owner key is configured.
   strictly increase, offsets are sequential, and FINISH checks size and
   the signed image SHA-256.
 
-Safety: BEGIN is refused while any output is active or bench mode is on.
+Safety: BEGIN is refused when active, releasing, or trapped, or in
+bench mode. The signed manifest protocol field and catalog stay 1;
+only the INFO actuator field and BEGIN conditions changed in v2.
 An accepted session safes the machine and inhibits pump/valve/pattern/
 bench outputs with the fan on until abort, failure, timeout (120 s
 manifest / 600 s image), or disconnect; STOP stays allowed and does not
 clear the inhibit. APPLY is one-way and terminal for the boot: expect
 the link to drop, reconnect, and prove the result by re-reading INFO.
-Warn the operator to keep power connected through apply. "Safe" here is
-the software safe state; the Channel B and vent-model items in TODO.md
-remain open and no physical venting is claimed.
+Warn the operator to keep power connected through apply. Product
+release timing and the spec 002 hardware proofs remain open in
+TODO.md; no physical release timing is claimed.
 
 ## Build and flash notes
 
@@ -324,13 +307,13 @@ remain open and no physical venting is claimed.
 
 - Bench check before connecting the plant: flash, open a BLE scanner,
   confirm the device advertises as `MILKER-UNO`, read CAPS
-  (`01 55 EE 02 20 4E 00` in the default build; last byte `04` in a
+  (`02 64 EE 02 20 4E 08` in the default build; last byte `0C` in a
   vacuum-sensor build), write PUMP/VALVE, and watch STATUS. Verify D3
-  idles at 0 (pump off), D11 idles at 0 (valve vented), D12/D13 sit
-  HIGH, D9/D8 sit LOW (brakes released), and D7 sits LOW from boot
+  idles at 0 (pump off), D11 idles LOW (no coil), D12 sits HIGH,
+  D13 LOW, D9/D8 LOW (brakes released), and D7 LOW from boot
   (relay released, fan running) until the machine has been fully idle
   past the cooldown tail.
-- PWM frequency on D3/D11 is the core default, which the L298P accepts
+- PWM frequency on D3 is the core default, which the L298P accepts
   as-is. If motor whine is objectionable it can be revisited at
   bring-up, but it is not a firmware safety item.
 
@@ -352,48 +335,35 @@ the status summary appears only when you send the `s` command, one
 line per request:
 
 ```
-STATUS pump=0% valve=vent fan=on faults=0x00 uptime=12s
+STATUS pump=0% mode=off coil=off fan=on flags=0x00 uptime=12s
 ```
 
-Commands (one per line):
+Commands (one per line), `v` matching the VALVE protocol exactly:
 
 | Command | Effect |
 | ------- | ------ |
-| `p N` | Set pump duty 0–100 (the 85% clamp and slew ramp still apply) |
-| `v 0` | Vent the valve |
-| `v 1` | Apply vacuum |
-| `f 0` / `f 1` | Fan override off / on (holds until bench exit) |
-| `s` | Print the status line now |
-| `x` | Stop everything and exit bench mode (back to BLE-only control) |
+| `p N` | Pump duty 0–100 (clamp and slew apply) |
+| `v 0` | Off/hold (both coils off, no release) |
+| `v 1` / `v 2` / `v 3` | Suction / blow / auto suction-blow |
+| `f 0` / `f 1` | Fan override off / on (until bench exit) |
+| `s` / `i` | Status now / firmware identity (read-only) |
+| `x` | Release if trapped, else stop; exit bench mode |
 
-Rules that still hold in bench mode:
+Every interlock stays active, the dead-man is 30 s in bench mode, and
+bench mode governs the dead-man source if BLE is also up. During a
+release only `s`/`i` answer; commands are ignored. Status is printed
+only on `s`, never periodically.
 
-- **Every interlock stays active:** 85% duty clamp, slew ramp, 180 s
-  max pump run + 15 s lockout, 20 s max valve apply + forced vent.
-- **Dead-man:** the window extends to **30 s** while bench mode is
-  active, and any bench command refreshes it. On expiry the machine
-  goes to the safe state (pump 0, valve vented); bench mode itself
-  stays active until `x`.
-- If BLE and bench mode are somehow active at once, **bench mode wins
-  for the dead-man source** (the 30 s window governs). Bench commands
-  and BLE writes share the same internal command path.
-
-**Power-on checks** (before sending anything):
-
-- The **fan spins** as soon as the box is powered — the relay is
-  released at boot and the fan runs through its NC contact.
-- The **pump is silent** — D3 idles at 0.
-- **No solenoid click** — both coils are de-energized at boot.
-- The **sleeve barb breathes freely** — the vent valve is normally
-  open (see the vent check below).
+**Power-on checks:** fan spins, pump silent, no solenoid click, and
+no boot blow. Coils-off is hold: do not expect the barb to breathe
+freely, and treat power-loss trapped vacuum as the open manual
+dump/relief item it is.
 
 ### Motor shield bench notes
 
-- **Vent check (power off):** with the machine unpowered, the sleeve
-  barb must breathe freely — the vent valve is normally open, so the
-  sleeve vents with both coils de-energized. If it holds vacuum
-  instead, stop and report: the safe-state design (pump off, valve
-  vented) depends on the vent path being open at rest.
+- **Release check (owed):** on the product build, hold vacuum, then
+  STOP/`x` and time the 2 s yellow blow at 100% pump physically.
+  Manual blow selection is proven; this timing is not yet.
 - **Pump direction:** DIR A (D12) is set HIGH as a constant. If the
   pump blows instead of sucks at first run, either flip the DIR
   constant in the sketch or swap the two motor leads on the shield's
