@@ -39,6 +39,9 @@ multi-byte integers are **little-endian**.
 | PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write | 4 bytes |
 | STOP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206` | Write | 1 byte (value ignored) |
 | STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207` | Notify | 14 bytes |
+| INFO | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7208` | Read | 32 bytes (§10) |
+| UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write | max 72 bytes (§10) |
+| UPDATE_STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a` | Read | 24 bytes (§10) |
 
 A note on write flavor: the four command characteristics declare
 both the GATT **write** and **write-without-response** properties,
@@ -219,3 +222,52 @@ Byte 3 fault / flag bits:
 - [ ] Vacuum reading only displayed when CAPS byte 6 bit 2 is set
 - [ ] STOP written on error paths and before a planned disconnect
 - [ ] No assumption that a write was applied: confirm from STATUS
+
+## 10. Firmware identity and signed update (INFO / UPDATE / UPDATE_STATUS)
+
+Added by spec 002 (`specs/002-firmware-identity-ota-update/spec.md`,
+which is the full contract). The device reports its identity and can
+stage a **signed** raw RA4M1 image over BLE into the ESP32-S3 bridge
+SPIFFS for the existing official Arduino bridge/bootloader to flash.
+There is no custom bootloader, no WiFi, no credentials, no A/B slot and
+no rollback: flashing is in place, and **power loss during apply can
+leave the board needing USB recovery** (1200-baud bootloader entry via
+the bridge, then a normal USB upload; deeper ROM DFU/rfp-cli exists).
+
+**Default builds refuse updates.** With no public key configured and
+the bridge-filesystem hardware-proof gate closed, INFO capability bit
+0x04 is clear and BEGIN fails with error 4 (unconfigured). Do not treat
+the presence of these characteristics as a working updater until the
+spec 002 hardware proofs are on record and the owner key is configured.
+
+- **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
+  update implemented, 0x02 signature required, 0x04 configured/apply
+  enabled, 0x08 USB recovery documented), semver, monotonic build,
+  target `0x23411002` (591466498), 8-byte build ID, actuator protocol 1,
+  max chunk payload 64, update protocol 1, reserved zeros.
+- **UPDATE_STATUS** (read, 24 bytes, poll only): schema, state
+  (0 idle, 1 receiving-manifest, 2 receiving-image, 3 verifying,
+  4 ready, 5 applying, 6 failed; 7 reserved, never emitted), error
+  (0 none, 1 malformed, 2 too-large, 3 active-output, 4 unconfigured,
+  5 bad-signature, 6 downgrade-or-same, 7 bad-target, 8 bad-offset,
+  9 storage, 10 hash, 11 size, 12 timeout, 13 disconnected,
+  14 internal, 15 bad-state), flags (0x01 inhibited, 0x02 configured,
+  0x04 verified), next image offset, total size, target build, manifest
+  bytes received.
+- **UPDATE** (write, max 72 bytes, payloads at most 64): BEGIN_MANIFEST
+  (144-byte package CRC32), MANIFEST_DATA, COMMIT_MANIFEST, IMAGE_DATA,
+  FINISH, APPLY (matching build), ABORT, CLEAR. The package is an
+  80-byte manifest plus a 64-byte raw ECDSA P-256 signature over its
+  SHA-256; the signature is verified before any image data, builds must
+  strictly increase, offsets are sequential, and FINISH checks size and
+  the signed image SHA-256.
+
+Safety: BEGIN is refused while any output is active or bench mode is on.
+An accepted session safes the machine and inhibits pump/valve/pattern/
+bench outputs with the fan on until abort, failure, timeout (120 s
+manifest / 600 s image), or disconnect; STOP stays allowed and does not
+clear the inhibit. APPLY is one-way and terminal for the boot: expect
+the link to drop, reconnect, and prove the result by re-reading INFO.
+Warn the operator to keep power connected through apply. "Safe" here is
+the software safe state; the Channel B and vent-model items in TODO.md
+remain open and no physical venting is claimed.

@@ -72,6 +72,15 @@
  *                        connected -> pump 0, valve vented. BLE disconnect
  *                        does the same, immediately.
  *
+ * Identity + signed update (spec 002): INFO/UPDATE/UPDATE_STATUS
+ * characteristics report the firmware identity and stage a signed raw
+ * RA4M1 image over BLE into the ESP32-S3 bridge SPIFFS for the EXISTING
+ * official Arduino bridge/bootloader to flash (no custom bootloader, no
+ * WiFi, no credentials). Default builds are unconfigured (no public key,
+ * bridge-filesystem hardware-proof gate closed) and refuse updates; see
+ * milker_identity.h, milker_ota.h, and specs/002-.../spec.md. The
+ * actuator protocol and behavior with no update in flight are unchanged.
+ *
  * Bench test: USB serial at 115200 baud — send the line "test" to enter
  * bench mode and exercise the machine from the Serial Monitor with no
  * BLE host (see README.md, "Bench test"). Every interlock above stays
@@ -81,12 +90,28 @@
 
 #include <ArduinoBLE.h>
 
+#include "milker_identity.h"
+#include "milker_ota.h"
+
+#if MILKER_OTA_BRIDGE_FS_VERIFIED
+// Stock-core bridge adapters, compiled only behind the hardware-proof
+// gate (milker_identity.h). OTAUpdate/WiFiFileSystem/SoftwareATSE are AT
+// shims to the ESP32-S3 bridge over the same ModemClass singleton the BLE
+// HCI transport uses, which is why update AT work runs in loop() between
+// BLE polls and never inside a BLE callback.
+#include <OTAUpdate.h>
+#include <SoftwareATSE.h>
+#include <WiFiFileSystem.h>
+#endif
+
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
 
 // Set to 1 to compile in the optional I2C vacuum sensor (XGZP6847, 0x6D).
+#ifndef VACUUM_SENSOR
 #define VACUUM_SENSOR 0
+#endif
 
 #if VACUUM_SENSOR
 #include <Wire.h>
@@ -173,6 +198,22 @@ BLEByteCharacteristic stopCharacteristic(
 // [12..13]=reserved, always 0 (formerly aux pressure)
 BLECharacteristic statusCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207", BLENotify, 14);
+
+// INFO (read, exactly 32 bytes): firmware identity + update capability
+// (spec 002; layout in milker_ota.h encodeInfo). Fixed for the build.
+BLECharacteristic infoCharacteristic(
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7208", BLERead, 32, true);
+
+// UPDATE (write, max 72 bytes): signed-update commands, <=64-byte payloads.
+// Both write flavors declared; EdgeLab uses write-with-response.
+BLECharacteristic updateCharacteristic(
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209",
+    BLEWrite | BLEWriteWithoutResponse, 72);
+
+// UPDATE_STATUS (read, exactly 24 bytes): poll-only update state; no
+// second notify characteristic.
+BLECharacteristic updateStatusCharacteristic(
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a", BLERead, 24, true);
 
 // ---------------------------------------------------------------------------
 // State
@@ -263,6 +304,174 @@ static void forceSafeState() {
 }
 
 // ---------------------------------------------------------------------------
+// Firmware identity + signed BLE-staged update (spec 002)
+//
+// Route: EdgeLab transfers a signed raw RA4M1 .bin over BLE in <=64-byte
+// chunks; chunks are staged in the ESP32-S3 bridge SPIFFS through the
+// stock core's +FS AT commands; APPLY hands the file to the stock bridge
+// (OTAUpdate::update(path)), which flashes the RA4M1 in place through the
+// existing official Arduino RA4M1 bootloader. There is no custom
+// bootloader, no A/B slot, no rollback, and no WiFi: USB reflash is the
+// recovery path, and power loss during apply can leave the board needing
+// it. The no-path OTAUpdate forms update the ESP32 BRIDGE firmware and
+// are forbidden here; only the path form is ever called.
+//
+// Default builds cannot do any of this: MILKER_OTA_PUBLIC_KEY_HEX is empty
+// and MILKER_OTA_BRIDGE_FS_VERIFIED is 0, so the adapter below is not
+// compiled in and BEGIN is refused ERR_UNCONFIGURED. See
+// milker_identity.h for the owner key gate and the hardware proofs that
+// must be on record before the gate opens.
+// ---------------------------------------------------------------------------
+
+static uint8_t otaPublicKey[64];
+static bool otaKeyParsed = false;
+static bool otaKeyPresent = false;
+
+static bool otaConfigured() {
+  if (!otaKeyParsed) {
+    otaKeyPresent =
+        milker_ota::parsePublicKeyHex(MILKER_OTA_PUBLIC_KEY_HEX, otaPublicKey);
+    otaKeyParsed = true;
+  }
+  return otaKeyPresent && (MILKER_OTA_BRIDGE_FS_VERIFIED != 0);
+}
+
+#if MILKER_OTA_BRIDGE_FS_VERIFIED
+static const char *OTA_STAGED_PATH = "/milker-update.bin";
+static bool otaBridgeStarted = false;
+
+// One-time bridge bring-up for update work, in loop() context. modem.begin()
+// inside these calls is a no-op once BLE has started the shared modem, so
+// this does not soft-reset the radio. SPIFFS is mounted WITHOUT
+// format-on-fault: a mount fault must fail the update, never format the
+// bridge filesystem.
+static bool otaBridgeStart() {
+  if (otaBridgeStarted) return true;
+  WiFiFileSystem fs;
+  fs.mount(false);
+  if (!SATSE.begin()) return false;
+  otaBridgeStarted = true;
+  return true;
+}
+
+static bool otaHookVerify(void *, const uint8_t digest[32],
+                          const uint8_t sig[64]) {
+  if (!otaBridgeStart()) return false;
+  // Bridge-executed P-256 verify: SHA-256(manifest), r||s, X||Y.
+  return SATSE.ecdsaVerify(digest, sig, otaPublicKey) == 1;
+}
+
+static bool otaHookStore(void *, uint32_t offset, const uint8_t *data,
+                         uint8_t len) {
+  if (!otaBridgeStart()) return false;
+  WiFiFileSystem fs;
+  // Exact stock-core syntax (WiFiFileSystem.cpp): AT+FS=0,<op>,<name>,<size>
+  // then the raw bytes via modem.passthrough. Chunks are <=64 bytes, under
+  // the bridge's <=255-byte size truncation. Offset 0 uses WRITE
+  // (create/truncate, so a stale staged file can never be extended or
+  // applied), later chunks APPEND. The core exposes no usable delete, so
+  // abort/failure cleanup is state-side: APPLY requires a fresh verified
+  // transfer in this boot. This call blocks on the bridge reply (modem
+  // timeout 10 s worst case) with outputs already inhibited and safe;
+  // that is the honest cost of the AT transport, and why chunks stay small
+  // and this never runs in a BLE callback.
+  int op = (offset == 0) ? WIFI_FILE_WRITE : WIFI_FILE_APPEND;
+  return fs.writefile(OTA_STAGED_PATH, (const char *)data, len, op) == len;
+}
+
+static bool otaHookApply(void *) {
+  OTAUpdate ota;
+  // Path form ONLY: flashes the staged file to the RA4M1 through the stock
+  // bridge and the existing Arduino bootloader. One-way door; reply and
+  // timing behavior are part of the hardware proof. The no-path form would
+  // update the ESP32 bridge and must never be called.
+  return ota.update(OTA_STAGED_PATH) == OTAUpdate::OTA_ERROR_NONE;
+}
+#else
+// Gate closed: hooks that can never succeed, and BEGIN is refused before
+// any of them could be reached anyway (configured is false).
+static bool otaHookVerify(void *, const uint8_t[32], const uint8_t[64]) {
+  return false;
+}
+static bool otaHookStore(void *, uint32_t, const uint8_t *, uint8_t) {
+  return false;
+}
+static bool otaHookApply(void *) { return false; }
+#endif
+
+static milker_ota::Engine otaEngine(
+    MILKER_FW_BUILD, otaConfigured(),
+    milker_ota::Hooks{nullptr, otaHookVerify, otaHookStore, otaHookApply});
+
+// Bounded command queue: the BLE callback only copies bytes; all protocol,
+// crypto, storage, and apply work runs in loop(), one command per pass.
+static const uint8_t OTA_QUEUE_DEPTH = 4;
+static uint8_t otaQueue[OTA_QUEUE_DEPTH][milker_ota::MAX_UPDATE_WRITE];
+static uint8_t otaQueueLen[OTA_QUEUE_DEPTH];
+static uint8_t otaQueueHead = 0, otaQueueCount = 0;
+static bool otaQueueOverflow = false;
+static bool otaDisconnectPending = false;
+static uint8_t lastUpdateStatus[24];
+static bool updateStatusSentOnce = false;
+
+static bool otaActivityPresent() {
+  return pumpCommanded != 0 || pumpActual != 0 || pumpActualF > 0.0f ||
+         valveApplying || valveMode != VALVE_VENT || benchMode;
+}
+
+static void publishUpdateStatus() {
+  uint8_t status[24];
+  otaEngine.encodeStatus(status);
+  if (!updateStatusSentOnce ||
+      memcmp(status, lastUpdateStatus, sizeof(status)) != 0) {
+    updateStatusCharacteristic.writeValue(status, sizeof(status));
+    memcpy(lastUpdateStatus, status, sizeof(status));
+    updateStatusSentOnce = true;
+  }
+}
+
+// Loop-context update service: disconnect/overflow first, then at most one
+// queued command, then the inactivity timeout. An accepted BEGIN safes the
+// machine and releases the fan relay (fan on) in the same pass; the inhibit
+// then holds pump/valve/pattern/bench outputs safe until a defined terminal
+// transition (abort, failure, timeout, disconnect), and through APPLY for
+// the rest of the boot. STOP stays allowed and never clears the inhibit.
+static void serviceOta(uint32_t now) {
+  if (otaDisconnectPending) {
+    otaDisconnectPending = false;
+    otaQueueCount = 0;
+    otaQueueHead = 0;
+    otaEngine.onDisconnect();
+    forceSafeState();
+  }
+  if (otaQueueOverflow) {
+    otaQueueOverflow = false;
+    otaQueueCount = 0;
+    otaQueueHead = 0;
+    otaEngine.onQueueOverflow();
+    forceSafeState();
+  }
+  if (otaQueueCount > 0) {
+    bool wasInhibited = otaEngine.inhibited();
+    otaEngine.handle(otaQueue[otaQueueHead], otaQueueLen[otaQueueHead], now,
+                     otaActivityPresent());
+    otaQueueHead = (uint8_t)((otaQueueHead + 1) % OTA_QUEUE_DEPTH);
+    otaQueueCount--;
+    if (otaEngine.inhibited() || wasInhibited) {
+      // Accepted session, or a terminal transition out of one: outputs are
+      // (re)asserted safe either way, auto-cycle cleared by forceSafeState,
+      // and the fan relay released so the fan runs.
+      forceSafeState();
+      setFan(true);
+    }
+  }
+  bool wasInhibited = otaEngine.inhibited();
+  otaEngine.tick(now);
+  if (wasInhibited && !otaEngine.inhibited()) forceSafeState();
+  publishUpdateStatus();
+}
+
+// ---------------------------------------------------------------------------
 // Command application — the single internal command path. The BLE write
 // callbacks and the serial bench test both land here, so clamping and
 // dead-man feeding can never diverge between hosts. These functions only
@@ -272,12 +481,14 @@ static void forceSafeState() {
 
 static void applyPumpCommand(uint8_t v) {
   lastWriteMs = millis();
+  if (otaEngine.inhibited()) return;  // update inhibit: outputs stay safe
   if (v > MAX_PUMP_DUTY) v = MAX_PUMP_DUTY;   // clamp, never reject
   pumpCommanded = v;
 }
 
 static void applyValveCommand(uint8_t v) {
   lastWriteMs = millis();
+  if (otaEngine.inhibited()) return;  // update inhibit: outputs stay safe
   if (v > VALVE_AUTO) v = VALVE_VENT;         // unknown mode -> safe state
   valveMode = v;
   if (v == VALVE_AUTO) autoStartMs = millis();  // phase starts on mode entry
@@ -304,6 +515,7 @@ static void onValveWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
 
 static void onPatternWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
   lastWriteMs = millis();
+  if (otaEngine.inhibited()) return;  // PATTERN is inhibited too (spec 002)
   if (patternCharacteristic.valueLength() >= 4) {
     const uint8_t *b = patternCharacteristic.value();
     uint16_t period = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
@@ -321,8 +533,24 @@ static void onStopWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
   applyStopCommand();
 }
 
+// UPDATE write callback: copy into the bounded queue and return. No
+// protocol, storage, crypto, or apply work happens in callback context.
+static void onUpdateWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
+  int n = updateCharacteristic.valueLength();
+  if (n <= 0 || n > (int)milker_ota::MAX_UPDATE_WRITE ||
+      otaQueueCount >= OTA_QUEUE_DEPTH) {
+    otaQueueOverflow = true;
+    return;
+  }
+  uint8_t slot = (uint8_t)((otaQueueHead + otaQueueCount) % OTA_QUEUE_DEPTH);
+  memcpy(otaQueue[slot], updateCharacteristic.value(), (size_t)n);
+  otaQueueLen[slot] = (uint8_t)n;
+  otaQueueCount++;
+}
+
 static void onDisconnected(BLEDevice /*central*/) {
   forceSafeState();                          // immediate, per spec
+  otaDisconnectPending = true;               // session ends in loop()
 }
 
 // ---------------------------------------------------------------------------
@@ -409,17 +637,38 @@ static void printBenchStatus(uint32_t now) {
   Serial.println();
 }
 
+// Read-only identity line ("i"), answered in or out of bench mode. The
+// firmware still prints nothing autonomously: this runs only on request.
+static void printIdentity() {
+  Serial.print("MILKER-UNO fw=");
+  Serial.print(MILKER_FW_MAJOR); Serial.print(".");
+  Serial.print(MILKER_FW_MINOR); Serial.print(".");
+  Serial.print(MILKER_FW_PATCH);
+  Serial.print(" build="); Serial.print((unsigned long)MILKER_FW_BUILD);
+  uint8_t id[8];
+  milker_ota::parseBuildId(MILKER_BUILD_ID, id);
+  Serial.print(" buildId=");
+  bool any = false;
+  for (int i = 0; i < 8; i++) any = any || id[i] != 0;
+  if (any) { for (int i = 0; i < 8; i++) Serial.write(id[i]); }
+  else Serial.print("none");
+  Serial.print(" target=0x23411002 protocol=1 updateProtocol=1 configured=");
+  Serial.println(otaConfigured() ? "yes" : "no");
+}
+
 static void printBenchHelp() {
   Serial.println("Commands (one per line):");
   Serial.println("  p N   pump duty 0-100 (clamped to 85, slewed)");
   Serial.println("  v 0   vent          v 1   apply vacuum");
   Serial.println("  f 0   fan off       f 1   fan on (override until exit)");
   Serial.println("  s     print status now");
+  Serial.println("  i     print firmware identity (read-only)");
   Serial.println("  x     stop everything and exit bench mode");
 }
 
 static void handleBenchLine(const char *line) {
   if (!benchMode) {
+    if (strcmp(line, "i") == 0) { printIdentity(); return; }
     if (strcmp(line, "test") == 0) {
       benchMode = true;
       fanOverride = -1;
@@ -441,6 +690,12 @@ static void handleBenchLine(const char *line) {
   }
   if (strcmp(line, "test") == 0) { printBenchHelp(); return; }
   if (strcmp(line, "s") == 0) { printBenchStatus(millis()); return; }
+  if (strcmp(line, "i") == 0) { printIdentity(); return; }
+  if (otaEngine.inhibited() &&
+      (line[0] == 'p' || line[0] == 'v' || line[0] == 'f')) {
+    Serial.println("update in progress - outputs inhibited");
+    return;
+  }
 
   if (line[0] == 'p' && line[1] == ' ' && line[2] >= '0' && line[2] <= '9') {
     int n = atoi(line + 1);
@@ -572,6 +827,9 @@ void setup() {
   strokerService.addCharacteristic(patternCharacteristic);
   strokerService.addCharacteristic(stopCharacteristic);
   strokerService.addCharacteristic(statusCharacteristic);
+  strokerService.addCharacteristic(infoCharacteristic);
+  strokerService.addCharacteristic(updateCharacteristic);
+  strokerService.addCharacteristic(updateStatusCharacteristic);
   BLE.addService(strokerService);
 
   // CAPS limits handshake: fixed for the life of the firmware build.
@@ -588,10 +846,24 @@ void setup() {
 #endif
   capsCharacteristic.writeValue(caps, sizeof(caps));
 
+  // INFO identity: fixed for the life of the build, like CAPS.
+  milker_ota::Identity identity;
+  identity.major = MILKER_FW_MAJOR;
+  identity.minor = MILKER_FW_MINOR;
+  identity.patch = MILKER_FW_PATCH;
+  identity.build = MILKER_FW_BUILD;
+  milker_ota::parseBuildId(MILKER_BUILD_ID, identity.buildId);
+  identity.configured = otaConfigured();
+  uint8_t info[32];
+  milker_ota::encodeInfo(identity, info);
+  infoCharacteristic.writeValue(info, sizeof(info));
+  publishUpdateStatus();
+
   pumpCharacteristic.setEventHandler(BLEWritten, onPumpWritten);
   valveCharacteristic.setEventHandler(BLEWritten, onValveWritten);
   patternCharacteristic.setEventHandler(BLEWritten, onPatternWritten);
   stopCharacteristic.setEventHandler(BLEWritten, onStopWritten);
+  updateCharacteristic.setEventHandler(BLEWritten, onUpdateWritten);
   BLE.setEventHandler(BLEDisconnected, onDisconnected);
 
   lastRampMs = millis();
@@ -608,6 +880,7 @@ void loop() {
   BLE.poll();
   pollSerial();
   uint32_t now = millis();
+  serviceOta(now);  // one queued update command max, between BLE polls
   bool connected = BLE.connected();
 
   // --- Dead-man ------------------------------------------------------------
@@ -628,7 +901,7 @@ void loop() {
   else         faultFlags &= ~FAULT_PUMP_LOCKOUT;
 
   uint8_t pumpTarget = pumpCommanded;
-  if (lockout || runningOpenLatched) pumpTarget = 0;
+  if (lockout || runningOpenLatched || otaEngine.inhibited()) pumpTarget = 0;
 
   // Max continuous run: 180 s at any duty > 0 -> stop + 15 s lockout.
   if (pumpActual > 0) {
@@ -670,7 +943,7 @@ void loop() {
     uint32_t phase = (now - autoStartMs) % patternPeriodMs;
     wantApply = phase < patternApplyMs;
   }
-  if (runningOpenLatched) wantApply = false;
+  if (runningOpenLatched || otaEngine.inhibited()) wantApply = false;
 
   // Forced vent window after an over-long apply takes priority.
   if ((int32_t)(forcedVentUntilMs - now) > 0) {
@@ -700,6 +973,7 @@ void loop() {
   if (activity) lastActivityMs = now;
   bool fanWant = activity || (now - lastActivityMs < FAN_COOLDOWN_MS);
   if (fanOverride >= 0) fanWant = (fanOverride != 0);
+  if (otaEngine.inhibited()) fanWant = true;  // fan on through any update
   setFan(fanWant);
 
 #if VACUUM_SENSOR

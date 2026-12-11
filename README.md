@@ -53,6 +53,13 @@ open, stated plainly:
    dead-man, and disconnect actively drive the vent open. See
    [TODO.md](TODO.md).
 
+Firmware identity and signed BLE update (spec 002) are implemented
+with the gates closed: INFO/UPDATE/UPDATE_STATUS, a signed-manifest
+state machine, and release tooling, flashing through the existing
+official bridge/bootloader if enabled. Default builds refuse updates
+until the hardware proofs and owner key setup in
+`specs/002-firmware-identity-ota-update/` are done.
+
 Also deferred, by the owner's ruling (details in [TODO.md](TODO.md)):
 no A0/A1 current-sense readout in the product firmware, the EMG
 add-on on A2 is unimplemented, and the optional XGZP vacuum sensor

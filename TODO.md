@@ -16,6 +16,16 @@
   counts-to-kPa constant must be verified against the fitted part at
   bring-up before telemetry is trusted.
 
+## Update gates (spec 002, all open)
+
+- **Bridge storage proof**: binary-exact `+FS` WRITE/APPEND readback,
+  SPIFFS free space, bridge version — on a sacrificial board first.
+- **AT/BLE interleaving + MTU**, `update(path)` behavior, power-loss
+  and bad-image USB recovery, real flash ceiling (245760 budgeted).
+- **Owner production P-256 keypair** outside the repo; only the public
+  key enters a build. Until then `MILKER_OTA_BRIDGE_FS_VERIFIED` stays
+  0 and default builds refuse every update.
+
 ## Open bench items
 
 - **Vent safe-state model**: whether the vent valve rests open or is

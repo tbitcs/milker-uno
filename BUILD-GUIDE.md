@@ -191,6 +191,19 @@ Two more bench practicalities:
   than one R4 on it will eventually flash the wrong board if you go
   by node name.
 
+**Firmware identity, signed update, and USB recovery (spec 002).**
+Builds from 1.1.0 report an INFO identity over BLE and answer bench
+`i`. Signed updates through EdgeLab stage an image over BLE into the
+bridge SPIFFS and let the existing official Arduino bridge/bootloader
+flash it in place — no custom bootloader, no rollback. Default builds
+refuse updates (no public key; hardware-proof gate closed) until the
+spec 002 proofs and owner key setup are done, and the first
+OTA-capable build goes on over USB like any other. If an apply is ever
+interrupted (power loss included), recovery is USB: the bridge's
+1200-baud bootloader entry, then a normal compile-and-upload pair as
+above; identify the board by USB serial first. Keep power connected
+through any apply.
+
 ## 6. Bench bring-up
 
 Do this in order, with the machine on the bench and the sleeve line
