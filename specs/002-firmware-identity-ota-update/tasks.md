@@ -23,3 +23,4 @@
       into a reviewed build; first OTA-capable install over USB
 - [ ] T013 Open the gate only with T009-T012 on record; first EdgeLab
       end-to-end update with INFO before/after
+- [x] T014 (2026-12-15) Self-programmed apply + self-reset; signed build 4 OTA, INFO build 4 18.6 s after APPLY, no host/manual reset

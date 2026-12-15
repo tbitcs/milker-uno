@@ -31,9 +31,9 @@ class Manifest(unittest.TestCase):
         self.assertEqual(m[68:76], b"a1b2c3d4"); self.assertEqual(m[76:], b"\0" * 4)
 
     def test_bounds_and_identity(self):
-        for bad in (b"", b"x" * 245761):
+        for bad in (b"", b"x" * 122881):
             with self.assertRaises(SystemExit): R.manifest_bytes(bad, (1, 1, 0), 2, "", 0)
-        self.assertEqual(len(R.manifest_bytes(b"x" * 245760, (1, 1, 0), 2, "", 0)), 80)
+        self.assertEqual(len(R.manifest_bytes(b"x" * 122880, (1, 1, 0), 2, "", 0)), 80)
         with self.assertRaises(SystemExit): R.parse_version("1.1")
         with self.assertRaises(SystemExit): R.parse_version("256.0.0")
         with self.assertRaises(SystemExit): R.check_build_id("zzzzzzzz")

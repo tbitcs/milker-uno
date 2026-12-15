@@ -25,7 +25,7 @@ static std::string hex(const uint8_t *p, size_t n) {
 struct Fake {
   std::vector<uint8_t> stored;
   int verifyCalls = 0, applyCalls = 0;
-  bool storeOk = true, applyOk = true;
+  bool storeOk = true, applyOk = true; uint32_t applySize=0; uint8_t applySha[32]={0};
   uint8_t lastDigest[32] = {0};
 };
 static bool fakeVerify(void *ctx, const uint8_t d[32], const uint8_t sig[64]) {
@@ -40,7 +40,7 @@ static bool fakeStore(void *ctx, uint32_t off, const uint8_t *d, uint8_t n) {
   f->stored.insert(f->stored.end(), d, d + n);
   return true;
 }
-static bool fakeApply(void *ctx) { Fake *f = (Fake *)ctx; f->applyCalls++; return f->applyOk; }
+static bool fakeApply(void *ctx, uint32_t n, const uint8_t sha[32]) { Fake *f=(Fake*)ctx; f->applyCalls++; f->applySize=n; memcpy(f->applySha,sha,32); return f->applyOk; }
 static Hooks hooks(Fake *f) { return Hooks{f, fakeVerify, fakeStore, fakeApply}; }
 
 static std::vector<uint8_t> image(size_t n) {
@@ -179,6 +179,7 @@ int main() {
     send(e, wrong); CHECK(e.state() == STATE_READY && e.error() == ERR_MALFORMED && f.applyCalls == 0);
     std::vector<uint8_t> ok(5); ok[0] = CMD_APPLY; putU32(ok.data()+1, 2);
     send(e, ok); CHECK(e.state() == STATE_APPLYING && f.applyCalls == 1 && e.inhibited());
+    { uint8_t d[32]; sha256(img.data(), img.size(), d); CHECK(f.applySize == img.size() && memcmp(f.applySha, d, 32)==0); }
     send(e, {CMD_ABORT}); CHECK(e.state() == STATE_APPLYING);
     e.onDisconnect(); CHECK(e.state() == STATE_APPLYING);
     e.tick(1000 + 10000000); CHECK(e.state() == STATE_APPLYING); }
@@ -198,7 +199,7 @@ int main() {
   refuse(package(img, 0), ERR_DOWNGRADE_OR_SAME);          // downgrade
   refuse(package(img, 2, 0xDEADBEEF), ERR_BAD_TARGET);
   refuse(package(img, 2, TARGET_ID, 2), ERR_MALFORMED);   // protocol
-  refuse(package(img, 2, TARGET_ID, 1, 245761), ERR_TOO_LARGE);
+  refuse(package(img, 2, TARGET_ID, 1, 122881), ERR_TOO_LARGE);
   refuse(package(img, 2, TARGET_ID, 1, 0, 0x00), ERR_BAD_SIGNATURE);
   { auto p = package(img); putU32(p.data()+20, 0); refuse(p, ERR_SIZE); }
   { auto p = package(img); p[5] = 1; refuse(p, ERR_MALFORMED); }        // flags
@@ -206,7 +207,7 @@ int main() {
   { auto p = package(img); putU32(p.data()+76, 1); refuse(p, ERR_MALFORMED); }
   { auto p = package(img); putU32(p.data()+60, 0x00050002); refuse(p, ERR_MALFORMED); }
   // Max size itself is accepted at manifest stage.
-  { Fake f; Engine e(1, true, hooks(&f)); auto p = package(img, 2, TARGET_ID, 1, 245760);
+  { Fake f; Engine e(1, true, hooks(&f)); auto p = package(img, 2, TARGET_ID, 1, 122880);
     beginPkg(e, p); sendManifest(e, p); send(e, {CMD_COMMIT_MANIFEST});
     CHECK(e.state() == STATE_RECEIVING_IMAGE); }
   // CRC mismatch (package altered after BEGIN announced its CRC).

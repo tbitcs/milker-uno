@@ -291,3 +291,20 @@ the public key via tools/release.py.
   valid BEGINs from a hostile central. Accepted for a home device,
   stated plainly.
 - **R-6 (inherited)**: Channel B root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested; vent safe-state model (MILKER-VENT-001) remains open — two coils are proven, but vacuum valve plus normally-open vent was inference; the owner reported no apparent vent unless somehow in the pump. Physical venting is not claimed and the vent claim stays open. "Outputs safe" here means software safe state (pump 0, coils de-energized, fan on); it is not a claim of physical venting. OTA gates stay closed.
+
+## Amendment 2026-12-15: firmware self-program + self-reset (owner order)
+
+Supersedes the bridge-apply route and the reset limitation above. APPLY
+disconnects BLE, copies the signed SPIFFS file to upper application flash
+0x22000, re-hashes it against the signed SHA-256 and checks its vector
+table, then RAM-resident code (vendored ArduinoOTA/Renesas FACI driver,
+licenses retained) erases/copies it to 0x4000 and resets via SCB AIRCR
+directly (NVIC_SystemReset is a flash function here). Stock bridge 0.5.2
+and the Arduino bootloader are untouched, so USB recovery always remains;
+no ESP32 bridge flash (recovery would need a physical ESP_BOOT jumper).
+MAX_IMAGE_SIZE and release tooling: 245760 -> 122880 (one flash half).
+Proven 2026-12-15 on the only unit, no actuation: USB bench seed (build
+number 3, not the released binary), signed build 4 (98280 B, sha256
+477ba08773eca8137ad9e5828edd28c167efea540ba2a2e142ffe798fa4b3995),
+451.5 s BLE transfer, APPLY, BLE INFO build 4 at 18.6 s, no USB host
+script and no manual reset. Power loss during copy-down still untested.

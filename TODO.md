@@ -20,11 +20,11 @@
 - **Hardware proofs DONE 2026-12-15**: binary-exact +FS to 245760 B,
   bridge 0.5.2, AT/BLE interleaving, four signed BLE updates flashed
   correctly, USB recovery. See spec 002 proof record.
-- **Stock-bridge reset limitation**: after apply the MCU stays in the
-  SAM-BA bootloader; USB host must 1200-baud touch + `bossac -R`, phone
-  user must power-cycle/press reset. No firmware-only fix.
-- **Still open**: power loss during apply (no spare), small-MTU long
-  writes, power-cycle bench test. Default gate stays 0 in source;
+- **OTA self-reset DONE 2026-12-15**: firmware self-programs (upper-flash
+  staging, re-hash, RAM copy-down, direct reset); signed build 4 BLE INFO
+  18.6 s after APPLY, no USB/manual reset. OTA ceiling now 122880 B.
+  Boards still on released build 3 need one USB seed (or host reset) first.
+- **Still open**: power loss during copy-down (no spare), small-MTU long writes. Default gate stays 0 in source;
   configured builds inject gate + public key (tools/release.py).
 
 ## Open bench items
