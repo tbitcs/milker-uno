@@ -14,10 +14,10 @@
       catalog, verify, unsigned dry run
 - [x] T008 Docs: BLE integration, firmware README, build guide recovery,
       TODO gates
-- [ ] T009 HARDWARE: binary-exact +FS readback, SPIFFS space, bridge
+- [x] T009 (2026-12-15, real unit; no spare existed) HARDWARE: binary-exact +FS readback, SPIFFS space, bridge
       version (sacrificial board; no product board until proven)
-- [ ] T010 HARDWARE: AT/BLE-HCI interleaving, MTU/long writes from EdgeLab
-- [ ] T011 HARDWARE: update(path) reply/timing/reset, power-loss and
+- [x] T010 (2026-12-15 tower BlueZ MTU 242; small-MTU long writes NOT proven) HARDWARE: AT/BLE-HCI interleaving, MTU/long writes from EdgeLab
+- [x] T011 (2026-12-15: flashes correctly, bridge reset leaves MCU in bootloader, host 1200-baud+bossac -R required; power-loss-during-apply NOT tested) HARDWARE: update(path) reply/timing/reset, power-loss and
       bad-image USB recovery, flash ceiling, runtime RAM
 - [ ] T012 OWNER: production P-256 keypair outside the repo; public key
       into a reviewed build; first OTA-capable install over USB

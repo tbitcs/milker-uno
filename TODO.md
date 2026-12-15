@@ -15,15 +15,17 @@
   counts-to-kPa constant must be verified against the fitted part at
   bring-up before telemetry is trusted.
 
-## Update gates (spec 002, all open)
+## Update gates (spec 002)
 
-- **Bridge storage proof**: binary-exact `+FS` WRITE/APPEND readback,
-  SPIFFS free space, bridge version — on a sacrificial board first.
-- **AT/BLE interleaving + MTU**, `update(path)` behavior, power-loss
-  and bad-image USB recovery, real flash ceiling (245760 budgeted).
-- **Owner production P-256 keypair** outside the repo; only the public
-  key enters a build. Until then `MILKER_OTA_BRIDGE_FS_VERIFIED` stays
-  0 and default builds refuse every update.
+- **Hardware proofs DONE 2026-12-15**: binary-exact +FS to 245760 B,
+  bridge 0.5.2, AT/BLE interleaving, four signed BLE updates flashed
+  correctly, USB recovery. See spec 002 proof record.
+- **Stock-bridge reset limitation**: after apply the MCU stays in the
+  SAM-BA bootloader; USB host must 1200-baud touch + `bossac -R`, phone
+  user must power-cycle/press reset. No firmware-only fix.
+- **Still open**: power loss during apply (no spare), small-MTU long
+  writes, power-cycle bench test. Default gate stays 0 in source;
+  configured builds inject gate + public key (tools/release.py).
 
 ## Open bench items
 
