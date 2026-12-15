@@ -27,11 +27,11 @@
 
 ## Open bench items
 
-- **Product release timing (spec 003)**: manual red-suction/yellow-blow
-  selection is proven (2026-12-11, twice), but the timed 2 s blow at
-  100% pump, trapped behavior on the plant, and bench/EdgeLab
-  end-to-end on the product build are not hardware-proven. No board was
-  touched for spec 003.
+- **Product release timing (spec 003) — PROVEN 2026-12-15**: owner
+  confirmed physical v2 fan on/off, suction, hold, blow, auto and final
+  timed release; real EdgeLab BLE UI passed suction/blow/off/auto, STOP
+  release and disconnect release, final flags 0x00. EdgeLab v1.5.7 deployed.
+  Bluefy phone smoke test still owed.
 - **Manual dump/relief**: boot/reset is outputs off with no boot blow,
   and firmware cannot release vacuum with no power. Power-loss trapped
   vacuum needs a fitted or proven manual dump/relief path.

@@ -32,14 +32,17 @@ service, documented in full in the [protocol README](firmware/README.md).
 
 ## Status
 
-Protocol v2 (spec 003) is implemented locally, host-tested, and
-compile-verified. Proven on the owner's bench 2026-12-11, twice:
+Protocol v2 (spec 003) is implemented, host-tested, compile-verified,
+flashed, and hardware-proven. Proven on the owner's bench 2026-12-11, twice:
 red coil = suction (B+/GND, D13 HIGH), yellow = blow/pressure
 (B-/GND, D13 LOW), D11 enable, mutually exclusive. No passive vent
 is proven and parallel drive was wrong; coils-off is hold, and STOP,
 dead-man, disconnect, and bench exit run an active 2 s blow at 100%
-pump if vacuum may be trapped. **That product release timing is not
-hardware-proven, and no board was touched for spec 003.** The Channel
+pump if vacuum may be trapped. **On 2026-12-15 the owner confirmed the
+physical v2 run (fan on/off, suction, hold, blow, auto, final release),
+and the real EdgeLab BLE UI passed connect, suction/blow/off/auto, STOP
+release and disconnect release, ending flags 0x00; EdgeLab v1.5.7 is
+deployed.** The Channel
 B timestamp inversion root cause and fix from 2026-12-11 are carried
 forward as signed elapsed checks with explicit timer state. Power-loss
 trapped vacuum and a manual dump/relief path remain open hardware
