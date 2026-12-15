@@ -9,21 +9,34 @@
   during the Channel B bisection. The product firmware never reads
   them. Not a feature; do not build it into the product.
 - **EMG add-on on A2** (owner, 2026-12-08: board not connected, wants
-  everything else working first). Firmware keeps A2 unused, STATUS
-  bytes 10-11 reserved-zero, CAPS bit 0 retired.
+  everything else working first). Firmware keeps A2 unused, STATUS byte 10 is now the actual coil (v2), bytes 11-13 reserved-zero, CAPS 0x01 retired.
 - **XGZP vacuum sensor on A4/A5** — firmware support exists behind the
   VACUUM_SENSOR define, but the part is not owned yet. The
   counts-to-kPa constant must be verified against the fitted part at
   bring-up before telemetry is trusted.
 
+## Update gates (spec 002, all open)
+
+- **Bridge storage proof**: binary-exact `+FS` WRITE/APPEND readback,
+  SPIFFS free space, bridge version — on a sacrificial board first.
+- **AT/BLE interleaving + MTU**, `update(path)` behavior, power-loss
+  and bad-image USB recovery, real flash ceiling (245760 budgeted).
+- **Owner production P-256 keypair** outside the repo; only the public
+  key enters a build. Until then `MILKER_OTA_BRIDGE_FS_VERIFIED` stays
+  0 and default builds refuse every update.
+
 ## Open bench items
 
-- **Vent safe-state model**: whether the vent valve rests open or is
-  energized-to-open is unsettled (owner never touched the hoses, the
-  machine worked stock, and the barb never blows freely in any state).
-  Settle with the powered pull-and-release test; if energized-to-open,
-  rewrite the firmware safe state to drive the vent on stop/dead-man.
-- **Channel B drive in the full firmware**: coils click under bare
-  digital-drive sketches but not under the full firmware (BLE up).
-  Bisection in progress via the manual probe (1/0/a serial commands,
-  A1 sense readout). Prime remaining suspect: the BLE stack's presence.
+- **Product release timing (spec 003) — PROVEN 2026-12-15**: owner
+  confirmed physical v2 fan on/off, suction, hold, blow, auto and final
+  timed release; real EdgeLab BLE UI passed suction/blow/off/auto, STOP
+  release and disconnect release, final flags 0x00. EdgeLab v1.5.7 deployed.
+  Bluefy phone smoke test still owed.
+- **Manual dump/relief**: boot/reset is outputs off with no boot blow,
+  and firmware cannot release vacuum with no power. Power-loss trapped
+  vacuum needs a fitted or proven manual dump/relief path.
+- **Screw-plugged right manifold barb**: likely the common-gallery end,
+  unproven, left alone.
+- **Channel B product confirmation**: timestamp-inversion root cause
+  fixed 2026-12-11 and carried into the v2 state machine; product pin
+  measurement (D11/D12/D13, enable-first switching) still owed.

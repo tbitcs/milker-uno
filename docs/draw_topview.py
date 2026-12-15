@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from PIL import Image, ImageDraw, ImageFont
+import pathlib
 import math
 
 W, H = 2600, 1760
@@ -93,20 +94,19 @@ for bx in (2140, 2380):
 d.line([(1922, 455), (1990, 455), (1990, 312), (2162, 312), (2162, 296)], fill=AQ, width=12)
 d.line([(2402, 330), (2402, 252), (2540, 252)], fill=AQ, width=12)
 d.text((2430, 262), "to sleeve", font=F_XS, fill=AQ)
-for cx, nm, l2 in [(2050, "COIL 1 VACUUM", "red pair, 2 leads"), (2290, "COIL 2 VENT", "yellow pair, 2 leads")]:
+for cx, nm, l2 in [(2050, "RED SUCTION", "B+ / GND, D13 HIGH"), (2290, "YELLOW BLOW", "B- / GND, D13 LOW")]:
     d.rounded_rectangle([cx, 600, cx + 230, 780], 14, fill=(35, 35, 35), outline=BLK, width=3)
     d.text((cx + 16, 622), nm, font=F_XSB, fill=WHT)
     d.text((cx + 16, 658), l2, font=F_XS, fill=WHT)
-d.text((2050, 792), "vent coil sits on a normally-open valve:", font=F_XS, fill=BLK)
-d.text((2050, 818), "both coils off = sleeve vented (safe)", font=F_XS, fill=BLK)
-wire([(800, 442), (800, 270), (2030, 270), (2030, 558), (2430, 558)], BLUE)
-wire([(720, 442), (720, 300), (2000, 300), (2000, 585), (2340, 585)], BLUE)
-for x in (2130, 2430):
-    wire([(x, 558), (x, 600)], BLUE)
-for x in (2220, 2340):
-    wire([(x, 585), (x, 600)], BLUE)
-jdot(2130, 558); jdot(2220, 585)
-d.text((1150, 238), "Channel B drives BOTH coils in parallel", font=F_XS, fill=BLUE)
+d.text((2050, 792), "no passive vent proven: coils off = HOLD", font=F_XS, fill=BLK)
+d.text((2050, 818), "release = active 2 s yellow blow", font=F_XS, fill=BLK)
+# B+ (800) to red suction only; B- (720) to yellow blow only.
+wire([(800, 442), (800, 270), (2100, 270), (2100, 600)], BLUE)
+wire([(720, 442), (720, 300), (2340, 300), (2340, 600)], BLUE)
+# The other lead of each coil goes to the GND bus.
+wire([(2200, 780), (2200, 880), (1980, 880), (1980, 1660)], BLK, width=4)
+wire([(2440, 780), (2440, 860), (2520, 860), (2520, 1660)], BLK, width=4)
+d.text((1000, 238), "Channel B selector: one coil at a time, D11 enable", font=F_XS, fill=BLUE)
 
 # fan
 FX, FY = 2050, 920
@@ -147,5 +147,5 @@ wire([(1960, 232), (1960, 1360), (1652, 1360)], RED)
 wire([(1652, 1440), (2250, 1440), (2250, 1300)], RED)
 wire([(2350, 1300), (2350, 1660)], BLK, width=4)
 
-img.save("topview-diagram.png")
+img.save(pathlib.Path(__file__).with_name("topview-diagram.png"))
 print("saved", img.size)

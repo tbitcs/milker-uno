@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""MILKER-UNO release tooling (spec 002).
+
+Builds the sketch with pinned tool versions and an injected identity,
+exports the raw RA4M1 .bin, generates the 80-byte signed-update manifest,
+signs it through an EXTERNAL ECDSA P-256 key, and writes/merges the
+EdgeLab catalog JSON. A verify subcommand re-checks a catalog against the
+artifacts beside it.
+
+Key discipline: this tool never generates a key, never reads a key from
+inside the repo, and never prints key material. The owner holds the
+production private key outside the repo and points --signing-key (or
+MILKER_OTA_SIGNING_KEY) at it; signing itself is `openssl dgst -sha256`.
+Only the 64-byte public key (X||Y hex) may enter a build.
+
+Catalog contract (shared with EdgeLab, do not change unilaterally):
+  {"schema":1,"device":"milker-uno","releases":[{"version":"1.1.0",
+   "build":1,"buildId":"........","targetId":591466498,
+   "protocolVersion":1,"artifact":"milker-uno-1.1.0+1.bin","size":123,
+   "sha256":"hex","manifest":"base64 80B","signature":"base64 64B",
+   "notes":"..."}]}
+"""
+import argparse, base64, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile, time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+TARGET_ID = 0x23411002  # 591466498
+MAX_IMAGE = 245760
+CORE_PIN, LIB_PIN = "1.5.1", "2.1.1"
+FQBN = "arduino:renesas_uno:unor4wifi"
+
+def die(msg): sys.exit(f"release.py: {msg}")
+
+def parse_version(v):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "")
+    if not m or any(int(x) > 255 for x in m.groups()): die(f"bad version {v!r} (want X.Y.Z, each <=255)")
+    return tuple(int(x) for x in m.groups())
+
+def check_build_id(s):
+    if s and not re.fullmatch(r"[0-9a-fA-F]{8}", s): die("build id must be 8 ASCII hex chars")
+    return s or ""
+
+def manifest_bytes(img, version, build, build_id, created):
+    if not (1 <= len(img) <= MAX_IMAGE): die(f"image size {len(img)} outside 1..{MAX_IMAGE}")
+    if build < 1: die("build must be >= 1")
+    m = bytearray(80)
+    m[0:4] = b"MFM1"; m[4] = 1            # schema; m[5] flags = 0
+    struct.pack_into("<H", m, 6, 80)
+    struct.pack_into("<I", m, 8, TARGET_ID)
+    m[12:15] = bytes(version)              # m[15] reserved
+    struct.pack_into("<I", m, 16, build)
+    struct.pack_into("<I", m, 20, len(img))
+    struct.pack_into("<I", m, 24, 1)       # actuator protocol version
+    m[28:60] = hashlib.sha256(img).digest()
+    # 60..63 minimum bridge version = 0: not enforced in v1, and the
+    # firmware refuses nonzero rather than ignoring a requirement.
+    struct.pack_into("<I", m, 64, created)
+    if build_id: m[68:76] = build_id.encode("ascii")
+    return bytes(m)                        # 76..79 reserved
+
+def der_to_raw(der):
+    # ECDSA-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }
+    if len(der) < 8 or der[0] != 0x30: die("openssl returned a non-DER signature")
+    i = 2
+    if der[1] & 0x80: i = 2 + (der[1] & 0x7F)
+    out = b""
+    for _ in range(2):
+        if der[i] != 0x02: die("bad DER signature integer")
+        n = der[i + 1]; v = der[i + 2:i + 2 + n].lstrip(b"\x00")
+        if len(v) > 32: die("signature integer wider than P-256")
+        out += v.rjust(32, b"\x00"); i += 2 + n
+    return out
+
+def raw_to_der(raw):
+    def integer(v):
+        v = v.lstrip(b"\x00") or b"\x00"
+        if v[0] & 0x80: v = b"\x00" + v
+        return b"\x02" + bytes([len(v)]) + v
+    body = integer(raw[:32]) + integer(raw[32:])
+    return b"\x30" + bytes([len(body)]) + body
+
+def sign_manifest(manifest, key_path):
+    key = Path(key_path).expanduser().resolve()
+    if REPO == key or REPO in key.parents:
+        die("signing key is inside the repo; the private key must live outside it")
+    if not key.is_file(): die("signing key file not found (path not echoed)")
+    with tempfile.TemporaryDirectory() as td:
+        mf, sf = Path(td) / "manifest.bin", Path(td) / "sig.der"
+        mf.write_bytes(manifest)
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key),
+                            "-out", str(sf), str(mf)], capture_output=True, text=True)
+        if r.returncode: die(f"openssl signing failed: {r.stderr.strip()[:200]}")
+        return der_to_raw(sf.read_bytes())
+
+def verify_signature(manifest, raw_sig, public_hex):
+    if not re.fullmatch(r"[0-9a-fA-F]{128}", public_hex or ""):
+        die("public key must be 128 hex chars (64-byte X||Y)")
+    # Standard P-256 SubjectPublicKeyInfo prefix + uncompressed point.
+    spki = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004") \
+        + bytes.fromhex(public_hex)
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        (td / "pub.der").write_bytes(spki); (td / "m.bin").write_bytes(manifest)
+        (td / "s.der").write_bytes(raw_to_der(raw_sig))
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(td / "pub.der"),
+                            "-keyform", "DER", "-signature", str(td / "s.der"),
+                            str(td / "m.bin")], capture_output=True, text=True)
+        return r.returncode == 0
+
+def arduino_cli():
+    c = os.environ.get("ARDUINO_CLI") or shutil.which("arduino-cli")
+    if not c:
+        cand = Path.home() / "workspace/tools/arduino-cli/arduino-cli"
+        c = str(cand) if cand.is_file() else None
+    if not c: die("arduino-cli not found (set ARDUINO_CLI)")
+    return c
+
+def check_pins(cli):
+    def j(*a):
+        r = subprocess.run([cli, *a, "--format", "json"], capture_output=True, text=True)
+        if r.returncode: die(f"arduino-cli {' '.join(a)} failed")
+        return json.loads(r.stdout or "[]")
+    cores = j("core", "list")
+    cores = cores.get("platforms", cores) if isinstance(cores, dict) else cores
+    got = None
+    for c in cores:
+        if c.get("id") == "arduino:renesas_uno":
+            got = c.get("installed_version") or c.get("installed")
+    if got != CORE_PIN: die(f"core arduino:renesas_uno is {got}, pinned {CORE_PIN} (--allow-unpinned to override)")
+    libs = j("lib", "list")
+    libs = libs.get("installed_libraries", libs) if isinstance(libs, dict) else libs
+    got = None
+    for l in libs:
+        lib = l.get("library", l)
+        if lib.get("name") == "ArduinoBLE": got = lib.get("version")
+    if got != LIB_PIN: die(f"ArduinoBLE is {got}, pinned {LIB_PIN} (--allow-unpinned to override)")
+
+def build(args, out_dir):
+    cli = arduino_cli()
+    if not args.allow_unpinned: check_pins(cli)
+    v = parse_version(args.version); bid = check_build_id(args.build_id)
+    cfg_dir = out_dir.parent / (out_dir.name + "-config")
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    lines = [f"#define MILKER_FW_MAJOR {v[0]}", f"#define MILKER_FW_MINOR {v[1]}",
+             f"#define MILKER_FW_PATCH {v[2]}", f"#define MILKER_FW_BUILD {args.build}",
+             f'#define MILKER_BUILD_ID "{bid}"']
+    if args.public_key_hex:
+        if not re.fullmatch(r"[0-9a-fA-F]{128}", args.public_key_hex): die("bad --public-key-hex")
+        lines.append(f'#define MILKER_OTA_PUBLIC_KEY_HEX "{args.public_key_hex}"')
+    if args.bridge_fs_verified: lines.append("#define MILKER_OTA_BRIDGE_FS_VERIFIED 1")
+    if args.vacuum_sensor: lines.append("#define VACUUM_SENSOR 1")
+    (cfg_dir / "milker_build_config.h").write_text("\n".join(lines) + "\n")
+    flags = [f"-I{cfg_dir}"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [cli, "compile", "--fqbn", FQBN, "--clean", "--output-dir", str(out_dir),
+           "--build-property", "build.extra_flags=" + " ".join(flags),
+           str(REPO / "firmware/milker_uno_r4")]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    sys.stdout.write(r.stdout); sys.stderr.write(r.stderr)
+    if r.returncode: die("compile failed")
+    bins = sorted(out_dir.glob("*.bin"))
+    bins = [b for b in bins if "bootloader" not in b.name] or bins
+    if len(bins) != 1: die(f"expected exactly one raw .bin in output, got {[b.name for b in bins]}")
+    return bins[0]
+
+def package(args, bin_path, out_dir):
+    v = parse_version(args.version); bid = check_build_id(args.build_id)
+    img = Path(bin_path).read_bytes()
+    created = args.created if args.created is not None else int(time.time())
+    mf = manifest_bytes(img, v, args.build, bid, created)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    artifact = f"milker-uno-{args.version}+{args.build}.bin"
+    if not re.fullmatch(r"milker-uno-\d+\.\d+\.\d+\+\d+\.bin", artifact): die("unsafe artifact name")
+    (out_dir / artifact).write_bytes(img)
+    entry = {"version": args.version, "build": args.build, "buildId": bid,
+             "targetId": TARGET_ID, "protocolVersion": 1, "artifact": artifact,
+             "size": len(img), "sha256": hashlib.sha256(img).hexdigest(),
+             "manifest": base64.b64encode(mf).decode(), "notes": args.notes or ""}
+    key = args.signing_key or os.environ.get("MILKER_OTA_SIGNING_KEY")
+    if not key:
+        if not args.unsigned: die("no signing key; pass --signing-key/MILKER_OTA_SIGNING_KEY or --unsigned for a dry run")
+        (out_dir / "unsigned-release.json").write_text(json.dumps(
+            {"unsigned": True, "warning": "not a catalog; devices refuse unsigned images",
+             "release": entry}, indent=2) + "\n")
+        print(f"unsigned dry run: {artifact} {len(img)} bytes sha256={entry['sha256']}")
+        return entry
+    entry["signature"] = base64.b64encode(sign_manifest(mf, key)).decode()
+    # Order fields as the contract shows them.
+    entry = {k: entry[k] for k in ("version", "build", "buildId", "targetId",
+             "protocolVersion", "artifact", "size", "sha256", "manifest",
+             "signature", "notes")}
+    cat_path = out_dir / "catalog.json"
+    cat = {"schema": 1, "device": "milker-uno", "releases": []}
+    if cat_path.is_file():
+        cat = json.loads(cat_path.read_text())
+        if cat.get("schema") != 1 or cat.get("device") != "milker-uno": die("existing catalog is not schema 1 milker-uno")
+        if any(r["build"] == args.build for r in cat["releases"]):
+            die(f"build {args.build} already in catalog; builds are monotonic and never reused")
+    cat["releases"].append(entry)
+    cat["releases"].sort(key=lambda r: r["build"])
+    cat_path.write_text(json.dumps(cat, indent=2) + "\n")
+    print(f"signed: {artifact} {len(img)} bytes sha256={entry['sha256']} -> {cat_path}")
+    return entry
+
+def verify(args):
+    cat_path = Path(args.catalog); cat = json.loads(cat_path.read_text())
+    problems = []
+    if cat.get("schema") != 1 or cat.get("device") != "milker-uno": problems.append("catalog header")
+    builds = [r["build"] for r in cat.get("releases", [])]
+    if builds != sorted(set(builds)): problems.append("builds not strictly increasing/unique")
+    for r in cat.get("releases", []):
+        tag = f"build {r.get('build')}"
+        if not re.fullmatch(r"milker-uno-\d+\.\d+\.\d+\+\d+\.bin", r.get("artifact", "")):
+            problems.append(f"{tag}: unsafe artifact name"); continue
+        p = cat_path.parent / r["artifact"]
+        if not p.is_file(): problems.append(f"{tag}: artifact missing"); continue
+        img = p.read_bytes(); mf = base64.b64decode(r["manifest"]); sig = base64.b64decode(r["signature"])
+        v = parse_version(r["version"])
+        expect = manifest_bytes(img, v, r["build"], r["buildId"], struct.unpack_from("<I", mf, 64)[0])
+        if len(mf) != 80 or len(sig) != 64: problems.append(f"{tag}: manifest/signature length")
+        if mf != expect: problems.append(f"{tag}: manifest does not match artifact/identity")
+        if r["size"] != len(img) or r["sha256"] != hashlib.sha256(img).hexdigest():
+            problems.append(f"{tag}: size/sha256")
+        if r["targetId"] != TARGET_ID or r["protocolVersion"] != 1: problems.append(f"{tag}: target/protocol")
+        if args.public_key_hex and not verify_signature(mf, sig, args.public_key_hex):
+            problems.append(f"{tag}: signature does not verify")
+    if problems:
+        for p in problems: print("FAIL", p)
+        return 1
+    print(f"catalog OK: {len(builds)} release(s)"
+          + (" (signatures verified)" if args.public_key_hex else " (signatures NOT checked: no --public-key-hex)"))
+    return 0
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("build", "package", "release"):
+        s = sub.add_parser(name)
+        s.add_argument("--version", default="1.1.0"); s.add_argument("--build", type=int, default=1)
+        s.add_argument("--build-id", default=""); s.add_argument("--out", default="dist")
+        s.add_argument("--public-key-hex", default=""); s.add_argument("--notes", default="")
+        s.add_argument("--signing-key", default=""); s.add_argument("--unsigned", action="store_true")
+        s.add_argument("--created", type=int, default=None, help="unix time (pin for reproducible manifests)")
+        s.add_argument("--allow-unpinned", action="store_true")
+        s.add_argument("--vacuum-sensor", action="store_true")
+        s.add_argument("--bridge-fs-verified", action="store_true",
+                       help="compile the bridge adapter in; only after spec 002 hardware proofs")
+        if name == "package": s.add_argument("--bin", required=True)
+    s = sub.add_parser("verify"); s.add_argument("--catalog", required=True)
+    s.add_argument("--public-key-hex", default="")
+    args = ap.parse_args()
+    if args.cmd == "verify": return verify(args)
+    out = Path(args.out)
+    if args.cmd == "package": package(args, args.bin, out); return 0
+    with tempfile.TemporaryDirectory() as td:
+        bin_path = build(args, Path(td) / "build")
+        if args.cmd == "build":
+            out.mkdir(parents=True, exist_ok=True)
+            dest = out / f"milker-uno-{args.version}+{args.build}.bin"
+            shutil.copyfile(bin_path, dest); print(f"built {dest} {dest.stat().st_size} bytes")
+        else:
+            package(args, bin_path, out)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

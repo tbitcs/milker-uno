@@ -1,0 +1,135 @@
+{
+  "schema_version": "1.0",
+  "claims": [
+    {
+      "id": "MILKER-OTA-001",
+      "kind": "claim",
+      "text": "INFO (32B), UPDATE_STATUS (24B), manifest (80B) and the catalog entry encode exactly the shared EdgeLab contract, target 0x23411002 = 591466498, reserved bytes zero, CAPS/STATUS unchanged",
+      "source_ref": "specs/002-firmware-identity-ota-update/spec.md#shared-ble-contract",
+      "boundary": [
+        "MILKER-UNO firmware spec 002",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "Host tests assert every layout field (tests/host/test_milker_ota.cpp, test_release.py)",
+        "CAPS/STATUS code untouched in the diff"
+      ],
+      "falsification_tests": [
+        "Read INFO/UPDATE_STATUS over the air and diff against the contract: any mismatch falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-OTA-002",
+      "kind": "claim",
+      "text": "A default build cannot stage or apply an update: no public key, bridge adapter not compiled in, BEGIN refused ERR_UNCONFIGURED",
+      "source_ref": "specs/002-firmware-identity-ota-update/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 002",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "milker_identity.h defaults; adapter behind #if MILKER_OTA_BRIDGE_FS_VERIFIED",
+        "Host test: unconfigured BEGIN fails with error 4 and no inhibit",
+        "Default compile succeeds without OTAUpdate/WiFiFileSystem/SoftwareATSE"
+      ],
+      "falsification_tests": [
+        "Show a default build accepting BEGIN or containing a bridge storage/apply call: falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-OTA-003",
+      "kind": "claim",
+      "text": "The state machine refuses downgrade/same build, bad target/protocol/signature/CRC/hash, oversize, non-sequential offsets, and activity at BEGIN; APPLY only from ready with the matching build and is terminal for the boot",
+      "source_ref": "specs/002-firmware-identity-ota-update/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 002",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "Host tests, one defect per refusal, fakes behind the hooks seam"
+      ],
+      "falsification_tests": [
+        "Drive any refused case to ready/applying in host tests or on a board: falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-OTA-004",
+      "kind": "claim",
+      "text": "During an accepted session outputs are software-safe and inhibited across BLE, PATTERN and bench, fan on, STOP allowed without clearing the inhibit; terminal transitions re-assert safe state",
+      "source_ref": "specs/002-firmware-identity-ota-update/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 002",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "Code: inhibit in applyPump/applyValve/onPattern/bench plus loop enforcement and fan logic",
+        "NOT observed on hardware; Channel B and vent claims (spec 001) remain open, so this is software state, not physical venting"
+      ],
+      "falsification_tests": [
+        "On a gate-open board, command output mid-transfer and observe pump or coil drive: falsifies"
+      ],
+      "uncertainty": "insufficient_evidence",
+      "depends_on": [
+        "MILKER-OTA-003"
+      ],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-OTA-005",
+      "kind": "claim",
+      "text": "The stock bridge +FS storage, SoftwareATSE verify interleaved with BLE HCI, and OTAUpdate::update(path) can flash a BLE-staged signed image and boot it",
+      "source_ref": "specs/002-firmware-identity-ota-update/spec.md#hardware-proofs-owed-before-the-gate-opens",
+      "boundary": [
+        "MILKER-UNO firmware spec 002",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "Syntax and shared-modem shape verified in installed core 1.5.1 and ArduinoBLE 2.1.1 sources; gate-open variant compiles",
+        "No hardware run: binary-exact storage, interleaving, update(path) behavior, power loss and recovery are all unproven (tasks T009-T011)"
+      ],
+      "falsification_tests": [
+        "Sacrificial-board proofs T009-T011 failing at any link falsify the corresponding leg"
+      ],
+      "uncertainty": "insufficient_evidence",
+      "depends_on": [
+        "MILKER-OTA-003"
+      ],
+      "conflicts_with": [],
+      "status": "draft"
+    },
+    {
+      "id": "MILKER-OTA-006",
+      "kind": "claim",
+      "text": "Release tooling builds with pinned core 1.5.1/ArduinoBLE 2.1.1, signs only through an external key, refuses repo-contained keys and reused builds, and verify catches tampered artifacts",
+      "source_ref": "specs/002-firmware-identity-ota-update/spec.md#requirements",
+      "boundary": [
+        "MILKER-UNO firmware spec 002",
+        "host tests and compiles only unless stated"
+      ],
+      "evidence": [
+        "tests/host/test_release.py with an ephemeral key outside the repo",
+        "Pinned compiles run through tools/release.py"
+      ],
+      "falsification_tests": [
+        "Produce a catalog from a repo-contained key, a reused build, or a tampered artifact that verify accepts: falsifies"
+      ],
+      "uncertainty": "low",
+      "depends_on": [],
+      "conflicts_with": [],
+      "status": "draft"
+    }
+  ]
+}

@@ -36,10 +36,8 @@ Legend: [x] done · [ ] open · [OWNER] needs Tristen's decision
       low-duty roughness is normal PWM behavior)
 - [x] T011 Bare-sketch Channel B proof: channel_b_probe clicks both
       coils every cycle — shield, wiring, coils good
-- [ ] T012 **Channel B under the full firmware** — OPEN (spec R-1).
-      Bisection in progress with manual_probe (A1 sense comparison,
-      bare vs full firmware). Owner tests manually; no remote serial
-      testing without his invitation
+- [ ] T012 **Channel B product-build bench confirmation** — root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested. No bisection remains; owner tests manually.
+
 - [ ] T013 **Powered pull-and-release test** — OPEN (spec R-2).
       Settles the vent safe-state model; firmware safe state is
       rewritten if the vent proves energized-to-open, and

@@ -1,1 +1,218 @@
-{"claims":[{"boundary":["MILKER-UNO firmware v1","default build (VACUUM_SENSOR off) unless stated"],"conflicts_with":[],"depends_on":[],"evidence":["Source inspection at repo assembly (2026-12-09): UUID declarations, CAPS construction in setup(), and STATUS packing in loop() read directly from firmware/milker_uno_r4/milker_uno_r4.ino and matched field by field against firmware/README.md and docs/BLE-INTEGRATION.md","Repo copy of the sketch compile-verified with arduino-cli (FQBN arduino:renesas_uno:unor4wifi) at repo assembly"],"falsification_tests":["Read CAPS over the air and diff against the documented layout and default bytes: any mismatch falsifies","Subscribe to STATUS and observe any nonzero byte in positions 10-13, or a frame length other than 14: falsifies"],"id":"MILKER-PROTO-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-001","status":"draft","text":"The firmware exposes exactly the documented v1 protocol: service 9e731000-4b1e-4f6a-b3c2-1a5d8e0f7201, CAPS/PUMP/VALVE/PATTERN/STOP/STATUS at the documented UUIDs, the 7-byte CAPS layout generated from the enforcing constants (default bytes 01 55 EE 02 20 4E 00), and the 14-byte STATUS layout with reserved bytes 10-13 always zero","uncertainty":"low"},{"boundary":["MILKER-UNO firmware v1","BLE path and bench path stated separately in the evidence"],"conflicts_with":[],"depends_on":["MILKER-PROTO-001"],"evidence":["Code: the dead-man check is the first enforcement block in loop(); forceSafeState() is shared by dead-man expiry, STOP, and the BLE disconnect handler (source inspection, 2026-12-09)","Bench-mode leg is an explicit acceptance step (BUILD-GUIDE section 6 step 7) but the full sequence on the product firmware is still queued (tasks T014)","The BLE leg end-to-end from EdgeLab is not yet exercised against the physical device (tasks T015)"],"falsification_tests":["Connect over BLE, command nonzero output, stop all writes, and observe output persist beyond the CAPS window: falsifies","Disconnect BLE mid-output and observe any output persist: falsifies","In bench mode, command output and send nothing for 30 s: output persisting past the window falsifies"],"id":"MILKER-DEADMAN-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-005","status":"draft","text":"If no control write (PUMP, VALVE, PATTERN, or STOP) arrives within the CAPS dead-man window (750 ms) while BLE-connected, the firmware safes itself (pump 0, valve vented, auto-cycle cleared); BLE disconnect safes it immediately; bench mode applies the same contract with a 30 s window","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware v1","output states only; the pneumatic consequence of coils-off is MILKER-VENT-001"],"conflicts_with":[],"depends_on":[],"evidence":["Code: safe-init block is the first code in setup(), latch-before-pinMode for D3/D11/D12/D13/D9/D8/D7 (source inspection, 2026-12-09)","Bench observation on the reference unit (owner, 2026-12-08): fan runs at power-up, pump silent, no solenoid click at boot"],"falsification_tests":["Power the unit and observe pump motion or a solenoid click before any command: falsifies","Reset the board mid-idle and observe any output change state: falsifies"],"id":"MILKER-SAFE-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-006","status":"draft","text":"At boot and reset the machine is in the safe state with no glitch: pump off, both valve coils de-energized, fan relay released (fan on), because a single safe-init block writes every output latch before its pinMode and the pre-setup floating-pin window is held at the same states by the hardware defaults","uncertainty":"low"},{"boundary":["MILKER-UNO firmware v1","pump channel (shield Channel A)"],"conflicts_with":[],"depends_on":["MILKER-PROTO-001"],"evidence":["Code: MAX_PUMP_DUTY clamp in applyPumpCommand, slew ramp and run/lockout enforcement in loop() (source inspection, 2026-12-09)","Bench: the pump channel is proven on the reference unit (tasks T010); the clamp readback (p 100 reads 85) is a defined bring-up step (BUILD-GUIDE section 6 step 4)"],"falsification_tests":["Command 100% and observe STATUS byte 0 above 85: falsifies the clamp","Step 0 to 85 and observe the applied duty reach 85 in materially under ~170 ms: falsifies the slew","Run the pump continuously past 180 s without a forced stop and lockout flag: falsifies the run cap"],"id":"MILKER-CLAMP-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-003","status":"draft","text":"Pump commands are clamped to 85% duty (never rejected), the applied duty slews at no more than 50 percentage points per 100 ms, and a continuous run at any duty above 0 is force-stopped at 180 s followed by a 15 s lockout reported as STATUS fault bit 0x02","uncertainty":"low"},{"boundary":["MILKER-UNO firmware v1","valve channel (shield Channel B)"],"conflicts_with":[],"depends_on":["MILKER-PROTO-001","MILKER-CHB-001"],"evidence":["Code: applyStartMs tracking in setValveOutput and the MAX_VALVE_APPLY_MS / MIN_VALVE_VENT_MS enforcement in loop() (source inspection, 2026-12-09)","Bench observation is blocked behind MILKER-CHB-001: the full firmware does not yet drive the coils, so the forced-vent cycle has never been observed end to end (tasks T012/T014)"],"falsification_tests":["Hold an apply past 20 s of continuous energized output without a forced vent and the 0x04 flag: falsifies","Re-apply inside the 2 s forced-vent window: falsifies"],"id":"MILKER-CLAMP-002","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-004","status":"draft","text":"A continuous valve apply is capped at 20 s, followed by a forced vent of at least 2 s during which STATUS fault bit 0x04 is set and apply commands are ignored; the cap binds in auto-cycle mode as well","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware v1","reference unit, shield Channel B, both coil pairs in parallel"],"conflicts_with":[],"depends_on":[],"evidence":["AGAINST (current): owner bench, 2026-12-08 - v 1 / v 0 in the full firmware produced no coil click and no shield output indication, while the firmware state machine provably completed a 20 s apply cycle (fault 0x04 observed in status)","FOR the hardware: channel_b_probe (bare digital drive, no BLE) clicks both coils every cycle - shield, wiring, and coils are good","Mitigation already in code: setValveOutput uses a plain digitalWrite, never analogWrite; it did not cure the fault. Remaining untested delta is the BLE stack's presence; bisection via manual_probe (A1 sense, bare vs full firmware) is in progress (tasks T012)"],"falsification_tests":["Already partially falsified as a present-tense claim: under the full firmware the coils do not drive (owner bench reports, 2026-12-08). The claim stays OPEN until a firmware build drives them; the bisection result, not this claim's wording, is what changes"],"id":"MILKER-CHB-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#open-risks","status":"draft","text":"Under the full product firmware (BLE up), a valve apply command energizes both solenoid coils on shield Channel B and a vent command releases them","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware v1","reference unit pneumatics, stock hoses and manifold"],"conflicts_with":[],"depends_on":["MILKER-SAFE-001"],"evidence":["Design assumption only: the vent valve was modelled normally-open from the stock machine's behavior class; it was never measured","Counter-indication on record (owner, 2026-12-08): the sleeve barb does not blow freely in any valve state, the hoses were never touched, and the machine worked stock - so the rest-state question is genuinely open and the powered test, not the blow test, settles it (tasks T013)"],"falsification_tests":["Powered pull-and-release (BUILD-GUIDE section 6 step 5): hold vacuum with pump + apply, then vent - if the load stays held after vent and releases only while the valve is driven with the pump off, the vent is energized-to-open and this claim is falsified (firmware safe state must then be rewritten)"],"id":"MILKER-VENT-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#open-risks","status":"draft","text":"The vent valve rests open: with both coils de-energized the sleeve vents, so the firmware safe state (pump off, coils off) is also the pneumatic safe state","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware v1"],"conflicts_with":[],"depends_on":["MILKER-PROTO-001"],"evidence":["Source inspection (2026-12-09): onPumpWritten/onValveWritten/onStopWritten are thin wrappers over applyPumpCommand/applyValveCommand/applyStopCommand, and handleBenchLine calls the same functions; all enforcement lives in loop()"],"falsification_tests":["Find any clamp or interlock that a bench command bypasses (e.g. a bench pump command above 85%): falsifies","Show a code path where a BLE write and the equivalent bench command produce different commanded state: falsifies"],"id":"MILKER-PATH-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-008","status":"draft","text":"Bench serial commands and BLE writes are equivalent: both land in the same internal command functions, so clamping, dead-man feeding, and every loop() interlock apply identically regardless of which host sent the command","uncertainty":"low"},{"boundary":["MILKER-UNO firmware v1","relay module jumper on HIGH trigger, COM/NC wired per BUILD-GUIDE section 4"],"conflicts_with":[],"depends_on":[],"evidence":["Bench observation on the reference unit (owner, 2026-12-08): the fan runs from power-up, before any command - confirmed as correct-by-design in the bench exchange that day","Code: D7 latch is written LOW before pinMode in the safe-init block; setFan drives LOW for on (relay released) and HIGH only for hold-off"],"falsification_tests":["Power the unit with the Arduino removed and observe the fan off: falsifies","Observe the fan off at power-up with the Arduino fitted and booting: falsifies"],"id":"MILKER-FAN-001","kind":"claim","source_ref":"specs/001-milker-uno-firmware/spec.md#FR-007","status":"draft","text":"The fan defaults ON - at power-up, during boot, and with the Arduino dead or absent - because the fan's +12V lead runs through the relay module's NC contact with the relay released; the firmware can only hold it off at full idle (after the 90 s cooldown tail)","uncertainty":"low"}],"schema_version":"1.0"}
+{
+  "claims": [
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "default build (VACUUM_SENSOR off) unless stated"
+      ],
+      "conflicts_with": [],
+      "depends_on": [],
+      "evidence": [
+        "Source inspection at repo assembly (2026-12-09): UUID declarations, CAPS construction in setup(), and STATUS packing in loop() read directly from firmware/milker_uno_r4/milker_uno_r4.ino and matched field by field against firmware/README.md and docs/BLE-INTEGRATION.md",
+        "Repo copy of the sketch compile-verified with arduino-cli (FQBN arduino:renesas_uno:unor4wifi) at repo assembly"
+      ],
+      "falsification_tests": [
+        "Read CAPS over the air and diff against the documented layout and default bytes: any mismatch falsifies",
+        "Subscribe to STATUS and observe any nonzero byte in positions 10-13, or a frame length other than 14: falsifies"
+      ],
+      "id": "MILKER-PROTO-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-001",
+      "status": "draft",
+      "text": "The firmware exposes exactly the documented v1 protocol: service 9e731000-4b1e-4f6a-b3c2-1a5d8e0f7201, CAPS/PUMP/VALVE/PATTERN/STOP/STATUS at the documented UUIDs, the 7-byte CAPS layout generated from the enforcing constants (default bytes 01 55 EE 02 20 4E 00), and the 14-byte STATUS layout with reserved bytes 10-13 always zero",
+      "uncertainty": "low"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "BLE path and bench path stated separately in the evidence"
+      ],
+      "conflicts_with": [],
+      "depends_on": [
+        "MILKER-PROTO-001"
+      ],
+      "evidence": [
+        "Code: the dead-man check is the first enforcement block in loop(); forceSafeState() is shared by dead-man expiry, STOP, and the BLE disconnect handler (source inspection, 2026-12-09)",
+        "Bench-mode leg is an explicit acceptance step (BUILD-GUIDE section 6 step 7) but the full sequence on the product firmware is still queued (tasks T014)",
+        "The BLE leg end-to-end from EdgeLab is not yet exercised against the physical device (tasks T015)"
+      ],
+      "falsification_tests": [
+        "Connect over BLE, command nonzero output, stop all writes, and observe output persist beyond the CAPS window: falsifies",
+        "Disconnect BLE mid-output and observe any output persist: falsifies",
+        "In bench mode, command output and send nothing for 30 s: output persisting past the window falsifies"
+      ],
+      "id": "MILKER-DEADMAN-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-005",
+      "status": "draft",
+      "text": "If no control write (PUMP, VALVE, PATTERN, or STOP) arrives within the CAPS dead-man window (750 ms) while BLE-connected, the firmware safes itself (pump 0, valve vented, auto-cycle cleared); BLE disconnect safes it immediately; bench mode applies the same contract with a 30 s window",
+      "uncertainty": "insufficient_evidence"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "output states only; the pneumatic consequence of coils-off is MILKER-VENT-001"
+      ],
+      "conflicts_with": [],
+      "depends_on": [],
+      "evidence": [
+        "Code: safe-init block is the first code in setup(), latch-before-pinMode for D3/D11/D12/D13/D9/D8/D7 (source inspection, 2026-12-09)",
+        "Bench observation on the reference unit (owner, 2026-12-08): fan runs at power-up, pump silent, no solenoid click at boot"
+      ],
+      "falsification_tests": [
+        "Power the unit and observe pump motion or a solenoid click before any command: falsifies",
+        "Reset the board mid-idle and observe any output change state: falsifies"
+      ],
+      "id": "MILKER-SAFE-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-006",
+      "status": "draft",
+      "text": "At boot and reset the machine is in the safe state with no glitch: pump off, both valve coils de-energized, fan relay released (fan on), because a single safe-init block writes every output latch before its pinMode and the pre-setup floating-pin window is held at the same states by the hardware defaults",
+      "uncertainty": "low"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "pump channel (shield Channel A)"
+      ],
+      "conflicts_with": [],
+      "depends_on": [
+        "MILKER-PROTO-001"
+      ],
+      "evidence": [
+        "Code: MAX_PUMP_DUTY clamp in applyPumpCommand, slew ramp and run/lockout enforcement in loop() (source inspection, 2026-12-09)",
+        "Bench: the pump channel is proven on the reference unit (tasks T010); the clamp readback (p 100 reads 85) is a defined bring-up step (BUILD-GUIDE section 6 step 4)"
+      ],
+      "falsification_tests": [
+        "Command 100% and observe STATUS byte 0 above 85: falsifies the clamp",
+        "Step 0 to 85 and observe the applied duty reach 85 in materially under ~170 ms: falsifies the slew",
+        "Run the pump continuously past 180 s without a forced stop and lockout flag: falsifies the run cap"
+      ],
+      "id": "MILKER-CLAMP-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-003",
+      "status": "draft",
+      "text": "Pump commands are clamped to 85% duty (never rejected), the applied duty slews at no more than 50 percentage points per 100 ms, and a continuous run at any duty above 0 is force-stopped at 180 s followed by a 15 s lockout reported as STATUS fault bit 0x02",
+      "uncertainty": "low"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "valve channel (shield Channel B)"
+      ],
+      "conflicts_with": [],
+      "depends_on": [
+        "MILKER-PROTO-001",
+        "MILKER-CHB-001"
+      ],
+      "evidence": [
+        "Code: applyStartMs tracking in setValveOutput and the MAX_VALVE_APPLY_MS / MIN_VALVE_VENT_MS enforcement in loop() (source inspection, 2026-12-09)",
+        "2026-12-11: root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested",
+        "20 s forced-vent cycle still not observed end to end on a product build (T014)"
+      ],
+      "falsification_tests": [
+        "Hold an apply past 20 s of continuous energized output without a forced vent and the 0x04 flag: falsifies",
+        "Re-apply inside the 2 s forced-vent window: falsifies"
+      ],
+      "id": "MILKER-CLAMP-002",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-004",
+      "status": "draft",
+      "text": "A continuous valve apply is capped at 20 s, followed by a forced vent of at least 2 s during which STATUS fault bit 0x04 is set and apply commands are ignored; the cap binds in auto-cycle mode as well",
+      "uncertainty": "insufficient_evidence"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "reference unit, shield Channel B, both coil pairs in parallel"
+      ],
+      "conflicts_with": [],
+      "depends_on": [],
+      "evidence": [
+        "2026-12-11: root cause found and fixed 2026-12-11: loop captured now=11023 ms, setValveOutput recorded the apply start with a fresh millis()=11027, the unsigned elapsed subtraction wrapped to about 49 days, and the 20 s interlock forced vent immediately. It was not BLE, the shield, PWM, or wiring. Fix: setValveOutput takes the loop timestamp, loop call sites pass now, and the max-apply check is signed (tests/host/test_valve_timestamp.py). Diagnostic full firmware then held D11=1, A1=119, faults=0x00, then A1=0 off; this OTA build has not been hardware-tested",
+        "Earlier against-evidence (2026-12-08 no click under full firmware) is explained by that inversion, not BLE/PWM/shield",
+        "OTA build hardware proof still owed; claim stays draft"
+      ],
+      "falsification_tests": [
+        "Product build: apply command fails to energize Channel B, or vent command fails to release it: falsifies"
+      ],
+      "id": "MILKER-CHB-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#open-risks",
+      "status": "draft",
+      "text": "Under the full product firmware (BLE up), a valve apply command energizes both solenoid coils on shield Channel B and a vent command releases them",
+      "uncertainty": "insufficient_evidence"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO reference unit",
+        "manual bench selection; product timing unproven"
+      ],
+      "conflicts_with": [],
+      "depends_on": [
+        "MILKER-SAFE-001"
+      ],
+      "evidence": [
+        "Design assumption only: the vent valve was modelled normally-open from the stock machine's behavior class; it was never measured",
+        "Counter-indication on record (owner, 2026-12-08): the sleeve barb does not blow freely in any valve state, the hoses were never touched, and the machine worked stock - so the rest-state question is genuinely open and the powered test, not the blow test, settles it (tasks T013)",
+        "2026-12-11: two coils are proven, but vacuum valve plus normally-open vent was inference; the owner reported no apparent vent unless somehow in the pump. Physical venting is not claimed and the vent claim stays open",
+        "Owner bench 2026-12-11, twice: H-bridge selector proven, red suction with D13 high, yellow blow with D13 low, D11 enable. No product-build release run."
+      ],
+      "falsification_tests": [
+        "Product-build bench: suction, hold, STOP - if the 2 s yellow blow at 100% pump does not physically release the load, the product release claim is falsified",
+        "Show a passive vent path that releases with both coils off: falsifies the hold model"
+      ],
+      "id": "MILKER-VENT-001",
+      "kind": "claim",
+      "source_ref": "specs/003-active-suction-blow/spec.md#proven-hardware-and-withdrawn-model",
+      "status": "draft",
+      "text": "Reframed 2026-12-11 (spec 003): no passive vent is proven and parallel drive was wrong. Red coil = suction (B+/GND, D13 HIGH), yellow = blow/pressure (B-/GND, D13 LOW), mutually exclusive; coils-off is hold, not a release. Active blow is proven for manual selection; the timed product release is not hardware-proven. The original normally-open vent text is withdrawn, not confirmed.",
+      "uncertainty": "insufficient_evidence"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1"
+      ],
+      "conflicts_with": [],
+      "depends_on": [
+        "MILKER-PROTO-001"
+      ],
+      "evidence": [
+        "Source inspection (2026-12-09): onPumpWritten/onValveWritten/onStopWritten are thin wrappers over applyPumpCommand/applyValveCommand/applyStopCommand, and handleBenchLine calls the same functions; all enforcement lives in loop()"
+      ],
+      "falsification_tests": [
+        "Find any clamp or interlock that a bench command bypasses (e.g. a bench pump command above 85%): falsifies",
+        "Show a code path where a BLE write and the equivalent bench command produce different commanded state: falsifies"
+      ],
+      "id": "MILKER-PATH-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-008",
+      "status": "draft",
+      "text": "Bench serial commands and BLE writes are equivalent: both land in the same internal command functions, so clamping, dead-man feeding, and every loop() interlock apply identically regardless of which host sent the command",
+      "uncertainty": "low"
+    },
+    {
+      "boundary": [
+        "MILKER-UNO firmware v1",
+        "relay module jumper on HIGH trigger, COM/NC wired per BUILD-GUIDE section 4"
+      ],
+      "conflicts_with": [],
+      "depends_on": [],
+      "evidence": [
+        "Bench observation on the reference unit (owner, 2026-12-08): the fan runs from power-up, before any command - confirmed as correct-by-design in the bench exchange that day",
+        "Code: D7 latch is written LOW before pinMode in the safe-init block; setFan drives LOW for on (relay released) and HIGH only for hold-off"
+      ],
+      "falsification_tests": [
+        "Power the unit with the Arduino removed and observe the fan off: falsifies",
+        "Observe the fan off at power-up with the Arduino fitted and booting: falsifies"
+      ],
+      "id": "MILKER-FAN-001",
+      "kind": "claim",
+      "source_ref": "specs/001-milker-uno-firmware/spec.md#FR-007",
+      "status": "draft",
+      "text": "The fan defaults ON - at power-up, during boot, and with the Arduino dead or absent - because the fan's +12V lead runs through the relay module's NC contact with the relay released; the firmware can only hold it off at full idle (after the 90 s cooldown tail)",
+      "uncertainty": "low"
+    }
+  ],
+  "schema_version": "1.0"
+}

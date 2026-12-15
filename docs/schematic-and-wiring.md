@@ -1,5 +1,7 @@
 # Stroker Arduino Interface — Schematic and Wiring Diagram
 
+> **Spec 003 correction (2026-12-11):** history below. Proven now: red suction B+/GND (D13 HIGH), yellow blow B-/GND (D13 LOW), mutually exclusive; no passive vent proven, parallel drive wrong, coils-off is hold. See specs/003-active-suction-blow/.
+
 > **Reading note (added when this repo was assembled).** This document
 > is the **gate-drive era** design: the ZX-017 gate takeover, the
 > SW-MODE 4PDT stock/Arduino switch, and the discrete 2N7000 driver

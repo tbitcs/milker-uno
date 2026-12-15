@@ -1,5 +1,7 @@
 # Stroker Arduino Interface — Wiring Diagrams and Bench Measurement Sheet
 
+> **Spec 003 correction (2026-12-11):** history below. Proven now: red suction B+/GND (D13 HIGH), yellow blow B-/GND (D13 LOW), mutually exclusive; no passive vent proven, parallel drive wrong, coils-off is hold. See specs/003-active-suction-blow/.
+
 Board: Arduino UNO R4 WiFi (settled 2026-12-08). Architecture: the stock controllers
 (the NE555 PWM board and the STC timer module) keep all power switching. The Arduino
 replaces only the three knobs, at signal level, through digital potentiometers.
