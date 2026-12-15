@@ -25,7 +25,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 TARGET_ID = 0x23411002  # 591466498
-MAX_IMAGE = 245760
+MAX_IMAGE = 122880  # upper-flash staging half; see milker_ota.h
 CORE_PIN, LIB_PIN = "1.5.1", "2.1.1"
 FQBN = "arduino:renesas_uno:unor4wifi"
 

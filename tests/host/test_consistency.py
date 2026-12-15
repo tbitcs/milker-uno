@@ -17,7 +17,10 @@ chk("target", "0x23411002" in hdr and 0x23411002 == 591466498)
 chk("no wrong decimal", "591904002" not in "".join(p.read_text(errors="ignore")
     for p in R.rglob("*") if p.is_file() and p.suffix in (".md",".py",".h",".ino",".json") and p.name != "test_consistency.py"))
 chk("no no-path ota", not re.search(r"ota\.(update|begin|download|verify|reset)\(\s*\)", ino))
-chk("path apply only", "ota.update(OTA_STAGED_PATH)" in ino)
+chk("self-program apply", "OTAUpdate.h" not in ino and "ota.update(" not in ino
+    and 0x4000+122880==0x22000 and "0x22000UL" in ino and "MAX_IMAGE_SIZE = 122880UL" in hdr
+    and "PLACE_IN_RAM_SECTION" in ino and "NVIC_SystemReset" in ino
+    and "milker_ota::sha256((const uint8_t *)OTA_STAGE_ADDR" in ino)
 chk("no A0/A1 use", not re.search(r"(analogRead|pinMode|digitalRead)\s*\(\s*A[01]\b", ino))
 chk("gate default 0", "#define MILKER_OTA_BRIDGE_FS_VERIFIED 0" in
     (R/"firmware/milker_uno_r4/milker_identity.h").read_text())

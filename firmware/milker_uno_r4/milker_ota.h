@@ -39,10 +39,11 @@ static const uint32_t MANIFEST_PROTOCOL_VERSION = 1;
 static const uint16_t UPDATE_PROTOCOL_VERSION = 1;
 static const uint16_t MAX_CHUNK_PAYLOAD = 64;
 static const size_t   MAX_UPDATE_WRITE = 72;
-// Smaller of the two core numbers: boards.txt upload.maximum_size=262144,
-// linker application region 245760 (16 KiB bootloader area). Budget the
-// smaller; proof of the real ceiling is owed (spec 002 R-4).
-static const uint32_t MAX_IMAGE_SIZE = 245760UL;
+// Application region is 245760 (0x4000..0x40000, proven 2026-12-15), but
+// self-programmed apply stages the new image in the upper half of it
+// (0x22000) before a RAM copy-down, so both the running and the incoming
+// image must fit one half: 122880. USB can still flash larger, OTA cannot.
+static const uint32_t MAX_IMAGE_SIZE = 122880UL;
 static const size_t   MANIFEST_LEN = 80;
 static const size_t   SIGNATURE_LEN = 64;
 static const size_t   MANIFEST_PACKAGE_LEN = 144;  // 80 + 64
@@ -330,15 +331,15 @@ inline Error validateManifestSemantics(const uint8_t *m, const Manifest &mf,
 // Hooks run in loop() context in the sketch, never in a BLE callback.
 //   verify: ECDSA P-256 verify of sig (r||s) over the 32-byte digest.
 //   store:  write one image chunk at offset (offset 0 creates/truncates).
-//   apply:  hand the staged file to the stock bridge/bootloader. One-way:
-//           whatever it returns, the engine stays STATE_APPLYING for the
-//           rest of this boot (a modem timeout does not prove the bridge
-//           is not flashing), outputs inhibited, until reset/power cycle.
+//   apply:  self-program the staged, hash-verified image and reset into
+//           it (never returns on success). One-way: whatever it returns,
+//           the engine stays STATE_APPLYING for the rest of this boot,
+//           outputs inhibited, until reset/power cycle.
 struct Hooks {
   void *ctx;
   bool (*verify)(void *ctx, const uint8_t digest[32], const uint8_t sig[64]);
   bool (*store)(void *ctx, uint32_t offset, const uint8_t *data, uint8_t len);
-  bool (*apply)(void *ctx);
+  bool (*apply)(void *ctx, uint32_t imageSize, const uint8_t imageSha256[32]);
 };
 
 class Engine {
@@ -544,7 +545,7 @@ class Engine {
     if (getU32(d + 1) != manifest_.build) { error_ = ERR_MALFORMED; return; }
     state_ = STATE_APPLYING;
     error_ = ERR_NONE;
-    bool ok = hooks_.apply && hooks_.apply(hooks_.ctx);
+    bool ok = hooks_.apply && hooks_.apply(hooks_.ctx, manifest_.imageSize, manifest_.imageSha256);
     if (!ok) error_ = ERR_INTERNAL;  // still APPLYING: see Hooks comment
   }
 

@@ -160,9 +160,13 @@ On change and at least every 500 ms while connected.
 Added by spec 002 (`specs/002-firmware-identity-ota-update/spec.md`,
 which is the full contract). The device reports its identity and can
 stage a **signed** raw RA4M1 image over BLE into the ESP32-S3 bridge
-SPIFFS for the existing official Arduino bridge/bootloader to flash.
+SPIFFS, then the firmware self-programs it (upper-flash staging at
+0x22000, SHA-256 re-check there, RAM copy-down, direct reset; OTA images
+at most 122880 bytes) and boots it with no host or manual reset (proven
+2026-12-15, build 4 INFO 18.6 s after APPLY). The stock bridge apply is
+not used: its reset leaves the MCU in the SAM-BA bootloader.
 There is no custom bootloader, no WiFi, no credentials, no A/B slot and
-no rollback: flashing is in place, and **power loss during apply can
+no rollback, and **power loss during copy-down can
 leave the board needing USB recovery** (1200-baud bootloader entry via
 the bridge, then a normal USB upload; deeper ROM DFU/rfp-cli exists).
 

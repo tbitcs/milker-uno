@@ -55,7 +55,9 @@
 // shims to the ESP32-S3 bridge over the same ModemClass singleton the BLE
 // HCI transport uses, which is why update AT work runs in loop() between
 // BLE polls and never inside a BLE callback.
-#include <OTAUpdate.h>
+extern "C" {
+#include "r_flash_lp_cf.h"  // RAM code-flash driver, see otaHookApply
+}
 #include <SoftwareATSE.h>
 #include <WiFiFileSystem.h>
 #endif
@@ -222,14 +224,12 @@ static void forceSafeState(uint32_t now) {
 // Firmware identity + signed BLE-staged update (spec 002)
 //
 // Route: EdgeLab transfers a signed raw RA4M1 .bin over BLE in <=64-byte
-// chunks; chunks are staged in the ESP32-S3 bridge SPIFFS through the
-// stock core's +FS AT commands; APPLY hands the file to the stock bridge
-// (OTAUpdate::update(path)), which flashes the RA4M1 in place through the
-// existing official Arduino RA4M1 bootloader. There is no custom
-// bootloader, no A/B slot, no rollback, and no WiFi: USB reflash is the
-// recovery path, and power loss during apply can leave the board needing
-// it. The no-path OTAUpdate forms update the ESP32 BRIDGE firmware and
-// are forbidden here; only the path form is ever called.
+// chunks, staged in bridge SPIFFS; APPLY self-programs it (upper-flash
+// staging, re-hash, RAM copy-down, NVIC reset; see otaHookApply). The
+// stock bridge apply is never used (its reset leaves the MCU in the
+// SAM-BA bootloader, proven 2026-12-15) and the no-path OTAUpdate forms
+// that update the ESP32 bridge are forbidden. No rollback: USB reflash
+// is the recovery path, and power loss during copy-down can need it.
 //
 // Default builds cannot do any of this: MILKER_OTA_PUBLIC_KEY_HEX is empty
 // and MILKER_OTA_BRIDGE_FS_VERIFIED is 0, so the adapter below is not
@@ -328,37 +328,122 @@ static bool otaStagedSizeOk() {
   return true;
 }
 
-static bool otaHookApply(void *) {
-  if (!otaStagedSizeOk()) return false;
-  // Quiesce BLE before the bridge flashes. Measured 2026-12-15: applying
-  // with a live BLE connection left the RA4M1 in its bootloader with the
-  // old firmware intact (bridge SAM-BA connect/flash did not complete),
-  // while disconnecting first flashed the new image correctly every time
-  // (four signed updates, 2026-12-15). Disconnect only, no HCIEND.
-  // STOCK-BRIDGE RESET LIMITATION (proven 2026-12-15, boot-logger): after
-  // flashing, bridge 0.5.2's pin reset leaves the RA4M1 in its SAM-BA
-  // bootloader and the new application never starts. No firmware code can
-  // fix that (it is not running). The host must finish the update: with
-  // USB present, a 1200-baud touch + bossac -R on this board boots the
-  // OTA-flashed firmware (proven repeatedly); with no USB host (phone),
-  // the user must power-cycle or press reset after apply (power cycle
-  // itself was not bench-tested 2026-12-15).
+// ---- Self-programmed apply + self-reset (owner order 2026-12-15) --------
+// The stock bridge apply is NOT used: bridge 0.5.2 (and 0.6.1, same code)
+// double-pin-resets into the SAM-BA bootloader, flashes, then single
+// pin-resets, and the new application never starts (proven 2026-12-15,
+// boot-logger). Instead this firmware does what ArduinoOTA's Renesas
+// storage does: copy the signed, hash-verified SPIFFS file into the upper
+// half of the application flash, re-hash it there, then RAM-resident code
+// erases/copies it down over the running image and NVIC_SystemReset()s.
+// The stock bridge and the Arduino RA4M1 bootloader (0x0..0x4000) are
+// never touched, so proven USB recovery (1200-baud touch + bossac) always
+// remains, including after power loss mid-copy. Cost: OTA images and the
+// running image must each fit 122880 bytes (milker_ota.h).
+static const uint32_t OTA_APP_ADDR = 0x4000UL;
+static const uint32_t OTA_STAGE_ADDR = 0x22000UL;  // 0x4000 + 122880
+static flash_lp_instance_ctrl_t otaFlashCtrl;
+
+extern "C" char __etext, __data_start__, __data_end__;
+
+// RAM only: no flash code or constants may be touched here (the running
+// image is being erased). Calls only the RAM flash driver and the CMSIS
+// inline reset. Interrupts are already off.
+PLACE_IN_RAM_SECTION
+static void otaCopyDownAndReset(uint32_t padded) {
+  uint8_t buf[512];
+  uint32_t blocks = (padded + 2047UL) / 2048UL;
+  if (r_flash_lp_cf_erase(&otaFlashCtrl, 0x4000UL, blocks, 2048UL) ==
+      FSP_SUCCESS) {
+    for (uint32_t off = 0; off < padded; off += 512UL) {
+      uint32_t n = padded - off < 512UL ? padded - off : 512UL;
+      const volatile uint8_t *s =
+          (const volatile uint8_t *)(0x22000UL + off);
+      for (uint32_t i = 0; i < n; i++) buf[i] = s[i];
+      if (r_flash_lp_cf_write(&otaFlashCtrl, (uint32_t)buf, 0x4000UL + off,
+                              n) != FSP_SUCCESS) {
+        break;  // reset anyway: bootloader/USB recovery, never run torn code here
+      }
+    }
+  }
+  // Direct SCB AIRCR reset: NVIC_SystemReset() is a flash function here
+  // (RAM veneer to 0x4100 measured 2026-12-15), and that flash just changed.
+  __DSB();
+  *(volatile uint32_t *)0xE000ED0CUL = 0x05FA0004UL;
+  __DSB();
+  while (true) {}
+}
+
+static bool otaHookApply(void *, uint32_t imageSize,
+                         const uint8_t imageSha256[32]) {
+  if (imageSize == 0 || imageSize > milker_ota::MAX_IMAGE_SIZE ||
+      imageSize != otaStagedBytes || !otaStagedSizeOk()) {
+    return false;
+  }
+  // The running image must not reach into staging flash.
+  uint32_t runningEnd = (uint32_t)&__etext +
+                        (uint32_t)(&__data_end__ - &__data_start__);
+  if (runningEnd > OTA_STAGE_ADDR) return false;
+
+  // Quiesce BLE for the whole apply (shared modem UART; live-connection
+  // apply was measured bad 2026-12-15). The host rescans for INFO.
   BLE.disconnect();
   delay(1000);
-  OTAUpdate ota;
-  // Path form ONLY: flashes the staged file to the RA4M1 through the stock
-  // bridge and the existing Arduino bootloader. One-way door. The no-path
-  // form would update the ESP32 bridge and must never be called.
-  // Return convention measured from bridge source (0.5.2): BOSSA program()
-  // returns 1 on success and 0 on failure, NOT OTA_ERROR_NONE. On success
-  // this call in fact never returns at all: the bridge resets the RA4M1
-  // into its bootloader, flashes, deletes the staged file and pin-resets (into the
-  // bootloader, see above) before it writes the AT reply. A 0 here means the
-  // staged file was missing, the only failure that can return here
-  // (a SAM-BA connect failure leaves the MCU in its bootloader, so this
-  // code is no longer running; USB recovery). The engine stays APPLYING
-  // either way.
-  return ota.update(OTA_STAGED_PATH) == 1;
+  flash_cfg_t cfg;
+  memset(&cfg, 0, sizeof(cfg));
+  cfg.data_flash_bgo = false;
+  cfg.ipl = (BSP_IRQ_DISABLED);
+  cfg.irq = FSP_INVALID_VECTOR;
+  cfg.err_ipl = (BSP_IRQ_DISABLED);
+  cfg.err_irq = FSP_INVALID_VECTOR;
+  if (R_FLASH_LP_Open(&otaFlashCtrl, &cfg) != FSP_SUCCESS) return false;
+
+  uint32_t padded = (imageSize + 7UL) & ~7UL;  // 8-byte flash write unit
+  // Erase staging a block at a time (interrupts off only per block; code
+  // flash cannot be fetched during program/erase).
+  for (uint32_t a = OTA_STAGE_ADDR; a < OTA_STAGE_ADDR + padded; a += 2048UL) {
+    __disable_irq();
+    fsp_err_t r = r_flash_lp_cf_erase(&otaFlashCtrl, a, 1, 2048UL);
+    __enable_irq();
+    if (r != FSP_SUCCESS) return false;
+  }
+  // SPIFFS -> staging flash, 512-byte AT reads (binary-exact proven
+  // 2026-12-15). Outputs are inhibited and safe for the whole apply.
+  for (uint32_t off = 0; off < imageSize; off += 512UL) {
+    uint32_t want = imageSize - off < 512UL ? imageSize - off : 512UL;
+    std::string res;
+    modem.avoid_trim_results();
+    if (!modem.write(DO_NOT_CHECK_CMD, res, "%s%d,%d,%s,%d,%d\r\n",
+                     CMD_WRITE(_FILESYSTEM), 0, WIFI_FILE_READ,
+                     OTA_STAGED_PATH, (int)off, 512) ||
+        res.size() != want) {
+      return false;
+    }
+    uint8_t buf[512];
+    memset(buf, 0xFF, sizeof(buf));
+    memcpy(buf, res.data(), want);
+    uint32_t n = (want + 7UL) & ~7UL;
+    __disable_irq();
+    fsp_err_t r =
+        r_flash_lp_cf_write(&otaFlashCtrl, (uint32_t)buf, OTA_STAGE_ADDR + off, n);
+    __enable_irq();
+    if (r != FSP_SUCCESS) return false;
+  }
+  // Prove the staged flash bytes are the signed image, and that its vector
+  // table points into RAM / itself, before the one-way door.
+  uint8_t digest[32];
+  milker_ota::sha256((const uint8_t *)OTA_STAGE_ADDR, imageSize, digest);
+  if (memcmp(digest, imageSha256, 32) != 0) return false;
+  uint32_t msp = *(const volatile uint32_t *)OTA_STAGE_ADDR;
+  uint32_t reset = *(const volatile uint32_t *)(OTA_STAGE_ADDR + 4);
+  if (msp < 0x20000000UL || msp > 0x20008000UL || !(reset & 1UL) ||
+      (reset & ~1UL) < OTA_APP_ADDR ||
+      (reset & ~1UL) >= OTA_APP_ADDR + imageSize) {
+    return false;
+  }
+  __disable_irq();
+  otaCopyDownAndReset(padded);  // never returns
+  return true;
 }
 #else
 // Gate closed: hooks that can never succeed, and BEGIN is refused before
@@ -369,7 +454,7 @@ static bool otaHookVerify(void *, const uint8_t[32], const uint8_t[64]) {
 static bool otaHookStore(void *, uint32_t, const uint8_t *, uint8_t) {
   return false;
 }
-static bool otaHookApply(void *) { return false; }
+static bool otaHookApply(void *, uint32_t, const uint8_t[32]) { return false; }
 #endif
 
 static milker_ota::Engine otaEngine(
@@ -785,8 +870,7 @@ void setup() {
 
   // Retry radio bring-up instead of halting forever: a transient
   // BLE.begin() failure must not brick the device in setup(). This is
-  // defensive only; it is NOT the OTA reset fix (after a bridge OTA flash
-  // the application never starts at all, see otaHookApply). Outputs are
+  // defensive only (OTA self-reset lives in otaHookApply). Outputs are
   // already safe and stay safe across retries.
   delay(500);  // let the bridge finish any OTA reply / UART re-begin
   {
