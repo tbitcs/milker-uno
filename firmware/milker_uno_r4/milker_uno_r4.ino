@@ -254,16 +254,24 @@ static bool otaConfigured() {
 #if MILKER_OTA_BRIDGE_FS_VERIFIED
 static const char *OTA_STAGED_PATH = "/milker-update.bin";
 static bool otaBridgeStarted = false;
+static uint32_t otaStagedBytes = 0;  // bytes storage accepted this transfer
 
 // One-time bridge bring-up for update work, in loop() context. modem.begin()
 // inside these calls is a no-op once BLE has started the shared modem, so
-// this does not soft-reset the radio. SPIFFS is mounted WITHOUT
-// format-on-fault: a mount fault must fail the update, never format the
-// bridge filesystem.
+// this does not soft-reset the radio. SPIFFS is mounted WITH
+// format-on-fault, exactly as the stock bridge OTA begin does (bridge
+// 0.5.1+: "enable spiffs formatOnFail by default"). Measured 2026-12-15 on
+// the real unit (bridge 0.5.2): the 512 KiB SPIFFS partition was
+// unformatted, mount(false) failed (-10025) and, because the core modem
+// parser cannot parse an ERROR reply (RESULT_ERROR is defined as "OK\r\n"),
+// burned the full 10 s modem timeout; format-on-fault formatted in 5.2 s
+// and every later mount took 7 ms. Certs and NVS are separate partitions,
+// so formatting SPIFFS cannot touch them. Without this, OTA can never work
+// on a fresh unit.
 static bool otaBridgeStart() {
   if (otaBridgeStarted) return true;
   WiFiFileSystem fs;
-  fs.mount(false);
+  fs.mount(true);
   if (!SATSE.begin()) return false;
   otaBridgeStarted = true;
   return true;
@@ -291,16 +299,66 @@ static bool otaHookStore(void *, uint32_t offset, const uint8_t *data,
   // that is the honest cost of the AT transport, and why chunks stay small
   // and this never runs in a BLE callback.
   int op = (offset == 0) ? WIFI_FILE_WRITE : WIFI_FILE_APPEND;
-  return fs.writefile(OTA_STAGED_PATH, (const char *)data, len, op) == len;
+  if (fs.writefile(OTA_STAGED_PATH, (const char *)data, len, op) != len) {
+    return false;
+  }
+  otaStagedBytes = offset + len;
+  return true;
+}
+
+// Cheap staged-size proof before the one-way door. The bridge +FS handler
+// only errors when file.write() returns 0, so a partial write on a full
+// filesystem would still answer OK; reading the last byte and the EOF
+// catches truncation/extension without a full readback. (Full binary-exact
+// readback was hardware-proven 2026-12-15; FINISH already hashes the bytes
+// received.)
+static bool otaStagedSizeOk() {
+  if (otaStagedBytes == 0) return false;
+  for (int i = 0; i < 2; i++) {
+    uint32_t off = i == 0 ? otaStagedBytes - 1 : otaStagedBytes;
+    std::string res;
+    modem.avoid_trim_results();
+    if (!modem.write(DO_NOT_CHECK_CMD, res, "%s%d,%d,%s,%d,%d\r\n",
+                     CMD_WRITE(_FILESYSTEM), 0, WIFI_FILE_READ,
+                     OTA_STAGED_PATH, (int)off, 512)) {
+      return false;
+    }
+    if (res.size() != (i == 0 ? 1u : 0u)) return false;
+  }
+  return true;
 }
 
 static bool otaHookApply(void *) {
+  if (!otaStagedSizeOk()) return false;
+  // Quiesce BLE before the bridge flashes. Measured 2026-12-15: applying
+  // with a live BLE connection left the RA4M1 in its bootloader with the
+  // old firmware intact (bridge SAM-BA connect/flash did not complete),
+  // while disconnecting first flashed the new image correctly every time
+  // (four signed updates, 2026-12-15). Disconnect only, no HCIEND.
+  // STOCK-BRIDGE RESET LIMITATION (proven 2026-12-15, boot-logger): after
+  // flashing, bridge 0.5.2's pin reset leaves the RA4M1 in its SAM-BA
+  // bootloader and the new application never starts. No firmware code can
+  // fix that (it is not running). The host must finish the update: with
+  // USB present, a 1200-baud touch + bossac -R on this board boots the
+  // OTA-flashed firmware (proven repeatedly); with no USB host (phone),
+  // the user must power-cycle or press reset after apply (power cycle
+  // itself was not bench-tested 2026-12-15).
+  BLE.disconnect();
+  delay(1000);
   OTAUpdate ota;
   // Path form ONLY: flashes the staged file to the RA4M1 through the stock
-  // bridge and the existing Arduino bootloader. One-way door; reply and
-  // timing behavior are part of the hardware proof. The no-path form would
-  // update the ESP32 bridge and must never be called.
-  return ota.update(OTA_STAGED_PATH) == OTAUpdate::OTA_ERROR_NONE;
+  // bridge and the existing Arduino bootloader. One-way door. The no-path
+  // form would update the ESP32 bridge and must never be called.
+  // Return convention measured from bridge source (0.5.2): BOSSA program()
+  // returns 1 on success and 0 on failure, NOT OTA_ERROR_NONE. On success
+  // this call in fact never returns at all: the bridge resets the RA4M1
+  // into its bootloader, flashes, deletes the staged file and pin-resets (into the
+  // bootloader, see above) before it writes the AT reply. A 0 here means the
+  // staged file was missing, the only failure that can return here
+  // (a SAM-BA connect failure leaves the MCU in its bootloader, so this
+  // code is no longer running; USB recovery). The engine stays APPLYING
+  // either way.
+  return ota.update(OTA_STAGED_PATH) == 1;
 }
 #else
 // Gate closed: hooks that can never succeed, and BEGIN is refused before
@@ -725,9 +783,22 @@ void setup() {
   Wire.begin();
 #endif
 
-  if (!BLE.begin()) {
-    // No radio: stay a safe, inert actuator. Outputs are already safe.
-    while (true) { /* halt in safe state */ }
+  // Retry radio bring-up instead of halting forever: a transient
+  // BLE.begin() failure must not brick the device in setup(). This is
+  // defensive only; it is NOT the OTA reset fix (after a bridge OTA flash
+  // the application never starts at all, see otaHookApply). Outputs are
+  // already safe and stay safe across retries.
+  delay(500);  // let the bridge finish any OTA reply / UART re-begin
+  {
+    int attempts = 0;
+    while (!BLE.begin()) {
+      if (++attempts >= 5) {
+        // Self-reset rather than halt forever. Outputs are safe.
+        NVIC_SystemReset();
+        while (true) {}
+      }
+      delay(1000);
+    }
   }
 
   BLE.setLocalName("MILKER-UNO");
@@ -772,7 +843,12 @@ void setup() {
   actuator.feed(millis());
   lastActivityMs = millis(); lastActivityValid = true;  // boot fan tail
 
-  BLE.advertise();
+  if (!BLE.advertise()) {
+    // Radio up but not advertising: self-reset rather than sit silent.
+    delay(500);
+    NVIC_SystemReset();
+    while (true) {}
+  }
 }
 
 // ---------------------------------------------------------------------------

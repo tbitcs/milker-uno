@@ -6,7 +6,7 @@
 
 **Created**: 2026-12-11
 
-**Status**: Implemented locally, hardware proofs OPEN and gating. A
+**Status**: Hardware-proven 2026-12-15 (see proof record below, including the stock-bridge reset limitation requiring a host/user reset after apply). A
 default build reports its identity and refuses every update
 (`ERR_UNCONFIGURED`): no public key is configured and the
 bridge-filesystem hardware-proof gate (`MILKER_OTA_BRIDGE_FS_VERIFIED`)
@@ -228,8 +228,7 @@ hardware-proof gate exists to exclude before the gate opens.
   consistency checks.
 - **Lane 3**: clean rebuilds, unsigned release dry run, signed
   ephemeral-fixture catalog verify, static checks (no no-path OTA call,
-  no A0/A1, no secrets). **Hardware e2e is owed and not run**; no board
-  was touched for this feature.
+  no A0/A1, no secrets). Hardware proofs were run later, 2026-12-15 (below).
 
 ## Hardware proofs owed before the gate opens
 
@@ -246,6 +245,35 @@ hardware-proof gate exists to exclude before the gate opens.
 5. Owner production keypair generated and held outside the repo; only
    the public key enters a build. The first OTA-capable build is
    installed over USB.
+
+## Hardware proof record 2026-12-15 (real unit, bridge 0.5.2, no actuation)
+
+Proven: SPIFFS was unformatted, so the adapter now mounts with
+format-on-fault like stock bridge OTA; `+FS` WRITE/APPEND binary-exact
+readback up to the full 245760-byte ceiling (all byte values, AT-like
+bytes); ECDSA verify good/bad; flash ceiling exactly 245760; AT/BLE
+interleaving, bad signature refused; four full signed BLE transfers
+(~96 KB, ~7.5 min at ~210-217 B/s, write-with-response) each flashed
+correctly after disconnecting BLE before `update(path)`; USB recovery
+proven repeatedly. Adapter fixes: format-on-fault, `update(path)==1`,
+staged-size check before apply, BLE disconnect before apply.
+
+**Stock-bridge reset limitation (proven, boot-logger):** after flashing,
+bridge 0.5.2's pin reset leaves the RA4M1 in its SAM-BA bootloader; the
+new application never starts, so no firmware-only fix exists. The host
+must finish the update: USB present (tower/EdgeLab) = 1200-baud touch +
+`bossac -R` on the board identified by USB serial, then BLE rescan and
+INFO verify (reset step proven repeatedly; one combined end-to-end run
+is the production acceptance). No USB host (phone/Web Bluetooth) = the
+user power-cycles or presses reset after apply, then reconnects; the
+power cycle itself was not bench-tested. Stale ESP32 advertising means
+scan alone is not proof of life; connect + INFO is.
+
+Not tested: power loss during apply (only board, no spare), garbage to
+bootloader (refused at firmware layer), same-build on hardware
+(host-tested), small-MTU long writes. Default source gate stays 0;
+configured release builds inject `MILKER_OTA_BRIDGE_FS_VERIFIED=1` plus
+the public key via tools/release.py.
 
 ## Open risks
 
