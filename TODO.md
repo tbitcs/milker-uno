@@ -42,3 +42,11 @@
 - **Channel B product confirmation**: timestamp-inversion root cause
   fixed 2026-12-11 and carried into the v2 state machine; product pin
   measurement (D11/D12/D13, enable-first switching) still owed.
+- **STOP blow-clear dose**: blow grips and suction releases (owner,
+  2026-12-15), so the implemented 2 s blow-clear effect on cylinder
+  grip/pressure still needs bench measurement before any change.
+- **Funscript feel calibration**: neutral suction share, pump floor,
+  fill/empty behavior, and 50% versus 60% suction remain owner/bench
+  calibration, not hanging build work.
+- **Owner acceptance 2026-12-15**: "Everything seems to work." Build 4
+  self-reset in 18.6 s; USB removable for normal use with 12 V/rocker on.

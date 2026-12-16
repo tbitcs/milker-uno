@@ -41,24 +41,31 @@ dead-man, disconnect, and bench exit run an active 2 s blow at 100%
 pump if vacuum may be trapped. **On 2026-12-15 the owner confirmed the
 physical v2 run (fan on/off, suction, hold, blow, auto, final release),
 and the real EdgeLab BLE UI passed connect, suction/blow/off/auto, STOP
-release and disconnect release, ending flags 0x00; EdgeLab v1.5.7 is
-deployed.** The Channel
+release and disconnect release, ending flags 0x00. EdgeLab v1.5.10
+later deployed manual Auto (Speed, suction share, grip strength) and
+funscript control with the corrected feel model: blow grips, suction
+releases. On 2026-12-15 the owner accepted the build: "Everything
+seems to work."** The Channel
 B timestamp inversion root cause and fix from 2026-12-11 are carried
 forward as signed elapsed checks with explicit timer state. Power-loss
 trapped vacuum and a manual dump/relief path remain open hardware
 items; there is no boot blow.
 
-Firmware identity and signed BLE update (spec 002) are implemented
-with the gates closed: INFO/UPDATE/UPDATE_STATUS, a signed-manifest
-state machine, and release tooling, flashing through the existing
-official bridge/bootloader if enabled. Default builds refuse updates
-until the hardware proofs and owner key setup in
-`specs/002-firmware-identity-ota-update/` are done.
+Firmware identity and signed BLE update (spec 002) are proven on
+hardware. The firmware self-programs the signed image (upper-flash
+staging, re-hash, RAM copy-down, direct reset) and handles its own
+reset: signed build 4 was back on BLE with INFO build 4 **18.6 seconds
+after APPLY**, with no USB script and no manual reset. The OTA image
+ceiling is 122,880 bytes. **USB can be removed for normal use** when
+12 V and the rocker are on; control is Bluetooth and the UNO is powered
+through the shield. USB remains only for recovery, diagnostics, or a
+legacy build 3 seed/reset.
 
-Also deferred, by the owner's ruling (details in [TODO.md](TODO.md)):
-A0/A1 product-unimplemented (coil returns bypass shield sense), the EMG
-add-on on A2 is unimplemented, and the optional XGZP vacuum sensor
-is not fitted yet.
+Deferred future items, not hanging build work (details in
+[TODO.md](TODO.md)): manual dump/relief hardware, the optional XGZP
+pressure sensor, EMG on A2, STOP blow-clear dose bench measurement
+under the corrected grip/release physics, funscript feel calibration,
+and the Bluefy iPhone smoke test. A0/A1 remain product-unimplemented.
 
 ## License
 
