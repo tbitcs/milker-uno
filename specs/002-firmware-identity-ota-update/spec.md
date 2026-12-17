@@ -261,7 +261,7 @@ staged-size check before apply, BLE disconnect before apply.
 **Stock-bridge reset limitation (proven, boot-logger):** after flashing,
 bridge 0.5.2's pin reset leaves the RA4M1 in its SAM-BA bootloader; the
 new application never starts, so no firmware-only fix exists. The host
-must finish the update: USB present (tower/EdgeLab) = 1200-baud touch +
+must finish the update: USB present (host/EdgeLab) = 1200-baud touch +
 `bossac -R` on the board identified by USB serial, then BLE rescan and
 INFO verify (reset step proven repeatedly; one combined end-to-end run
 is the production acceptance). No USB host (phone/Web Bluetooth) = the

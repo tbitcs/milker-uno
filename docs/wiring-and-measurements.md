@@ -12,7 +12,7 @@ should be wired until the measurement it cites is recorded.
 
 ---
 
-## Part 1 — Open questions: measurements for Tristen
+## Part 1 — Open questions: measurements to take
 
 Each measurement lists what to do, and what it decides. Power off unless stated.
 

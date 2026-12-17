@@ -14,6 +14,41 @@ All session and edging logic lives in EdgeLab, never in the firmware.
 The board advertises as `MILKER-UNO` and speaks one custom BLE GATT
 service, documented in full in the [protocol README](firmware/README.md).
 
+> **Adults only. Experimental hardware, used entirely at your own risk.**
+> This is not a medical device and makes no medical or therapeutic claims.
+> Read [SAFETY.md](SAFETY.md) before building or powering anything. In
+> short: there is no fitted pressure sensor and no fitted manual relief
+> in the reference build, coils-off is hold rather than release, BLE
+> control is unauthenticated, and the firmware limits are backstops, not
+> a guarantee against injury. Keep a hand on the power switch and a way
+> to break the seal instantly.
+
+![Current wiring, top view](docs/topview-diagram.png)
+
+## Quick start
+
+1. Read [SAFETY.md](SAFETY.md), then the [build guide](BUILD-GUIDE.md)
+   (donor unit, bill of materials in section 2, wiring in section 4).
+2. Install the pinned toolchain: Arduino core `arduino:renesas_uno`
+   1.5.1 and ArduinoBLE 2.1.1.
+3. Run the host tests: `sh tests/host/run.sh`
+4. Compile, then flash over USB (always compile immediately before an
+   upload; the build guide explains why):
+
+   ```sh
+   arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi firmware/milker_uno_r4
+   arduino-cli upload  --fqbn arduino:renesas_uno:unor4wifi -p <port> firmware/milker_uno_r4
+   ```
+
+5. Do the ordered bench bring-up in build guide section 6 before any
+   other use. Default builds refuse over-the-air updates; signed OTA is
+   opt-in and needs your own key, held outside the repo (see
+   [firmware/README.md](firmware/README.md)).
+
+No EdgeLab? Any BLE client can drive it: the full contract is in
+[docs/BLE-INTEGRATION.md](docs/BLE-INTEGRATION.md). Your client owns all
+session logic and must honor the 750 ms dead-man.
+
 ## Repo map
 
 | Path | What it is |
@@ -28,6 +63,9 @@ service, documented in full in the [protocol README](firmware/README.md).
 | [docs/wiring-and-measurements.md](docs/wiring-and-measurements.md) | The reverse-engineering record: how the stock unit was identified and traced, measurement notes, and the design's evolution. |
 | [docs/schematic-and-wiring.md](docs/schematic-and-wiring.md) | The earlier gate-drive era design (ZX-017 gate takeover, 4PDT mode switch). **Design history, superseded** — the header note in the file says which parts are still accurate. |
 | [specs/003-active-suction-blow/](specs/003-active-suction-blow/) | Protocol v2: active red-suction/yellow-blow, trapped tracking, timed release, limits, claims and gaps. |
+| [docs/README.md](docs/README.md) | Documentation index, and which documents are current versus dated history. |
+| [SAFETY.md](SAFETY.md) | Plain safety warnings and residual risks. Read first. |
+| [CHANGELOG.md](CHANGELOG.md) | Releases and what was actually proven, when. |
 | [TODO.md](TODO.md) | Deferred features and the open bench items, with the owner's rulings recorded. |
 
 ## Status
@@ -69,6 +107,10 @@ and the Bluefy iPhone smoke test. A0/A1 remain product-unimplemented.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Tristen Pierson.
-(The repository itself is private; the license states the terms that
-apply to the code and docs if and when they are shared.)
+Original code and documentation: MIT, see [LICENSE](LICENSE),
+copyright (c) 2026 Tristen Pierson. **One exception:** the vendored
+RA4M1 code-flash files (`r_flash_lp_cf.c` / `.h`, compiled only when
+the OTA gate is enabled) carry Renesas FSP terms and LGPL-2.1-or-later
+respectively, not MIT. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+before redistributing. Arduino, EdgeLab, and the donor machine are not
+affiliated with or endorsing this project.

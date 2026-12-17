@@ -1,4 +1,11 @@
-# Stroker Arduino — TODO / deferred
+# MILKER-UNO roadmap / deferred
+
+Honest order: manual dump/relief first, then pressure sensing, then
+comfort. Nothing below is implemented until it says proven.
+
+- **BLE authentication**: none today (SECURITY.md). Any client in range
+  can command a powered device. A design must not break the dead-man
+  or make STOP harder to send.
 
 ## Leave unimplemented
 

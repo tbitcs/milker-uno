@@ -1,0 +1,19 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  host-tests-and-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: sh tests/host/run.sh
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Pinned toolchain
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:renesas_uno@1.5.1
+          arduino-cli lib install ArduinoBLE@2.1.1
+      - name: Compile default firmware (OTA gate closed)
+        run: arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi firmware/milker_uno_r4
