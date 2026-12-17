@@ -26,6 +26,14 @@ one USB seed before self-reset OTA. Open and deferred items are in
 
 ## Unreleased
 
+- Removed the restrictive vendored Renesas code-flash driver from the
+  tree; this tree is MIT throughout. OTA is now a builder-supplied
+  optional dependency (pinned source, gitignored, RAM placement proven
+  at link time by tools/release.py), because the shipped Arduino core
+  has code-flash programming compiled out and the RA4M1 manual does not
+  document the sequencer safely enough for an original driver. No
+  firmware behavior change; no new hardware proof claimed. See
+  docs/OTA-FLASH-DRIVER.md.
 - Open-source polish: safety, security, contribution, third-party
   notices, documentation index, CI workflow, stale-claim corrections
   in current documents. No firmware behavior change.

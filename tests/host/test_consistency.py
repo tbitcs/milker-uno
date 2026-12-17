@@ -19,7 +19,7 @@ chk("no wrong decimal", "591904002" not in "".join(p.read_text(errors="ignore")
 chk("no no-path ota", not re.search(r"ota\.(update|begin|download|verify|reset)\(\s*\)", ino))
 chk("self-program apply", "OTAUpdate.h" not in ino and "ota.update(" not in ino
     and 0x4000+122880==0x22000 and "0x22000UL" in ino and "MAX_IMAGE_SIZE = 122880UL" in hdr
-    and "PLACE_IN_RAM_SECTION" in ino and "NVIC_SystemReset" in ino
+    and "MILKER_RAM_FUNC" in ino and ".code_in_ram" in ino and "NVIC_SystemReset" in ino
     and "milker_ota::sha256((const uint8_t *)OTA_STAGE_ADDR" in ino)
 chk("no A0/A1 use", not re.search(r"(analogRead|pinMode|digitalRead)\s*\(\s*A[01]\b", ino))
 chk("gate default 0", "#define MILKER_OTA_BRIDGE_FS_VERIFIED 0" in
@@ -45,5 +45,9 @@ for doc in ("docs/BLE-INTEGRATION.md","firmware/README.md",
             "specs/002-firmware-identity-ota-update/spec.md"):
     t=(R/doc).read_text()
     chk(f"{doc} contract", "591466498" in t and "UPDATE_STATUS" in t)
+import subprocess as _sp
+_tracked=_sp.run(["git","-C",str(R),"ls-files","firmware/milker_uno_r4/r_flash_lp_cf.c","firmware/milker_uno_r4/r_flash_lp_cf.h"],capture_output=True,text=True).stdout.strip() if (R/".git").exists() else ""
+chk("vendored driver untracked", _tracked=="" and "r_flash_lp_cf.c" in (R/".gitignore").read_text())
+chk("driver doc", (R/"docs/OTA-FLASH-DRIVER.md").exists() and "builder-supplied" in ino)
 print(f"{'FAIL '+', '.join(fails) if fails else 'consistency OK'}")
 sys.exit(1 if fails else 0)

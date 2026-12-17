@@ -198,7 +198,8 @@ it with no host or manual reset, proven on the reference unit
 2026-12-15 (build 4 back on BLE 18.6 s after APPLY). No custom
 bootloader, no A/B slot, no rollback. **Default builds refuse updates**
 (no public key, gate closed). Enabling OTA means generating your own
-ECDSA P-256 keypair, keeping the private half outside any repo, and
+ECDSA P-256 keypair, keeping the private half outside any repo,
+supplying the code-flash driver yourself (docs/OTA-FLASH-DRIVER.md), and
 building through tools/release.py; the first OTA-capable build goes on
 over USB like any other. If an apply is ever
 interrupted (power loss included), recovery is USB: the bridge's

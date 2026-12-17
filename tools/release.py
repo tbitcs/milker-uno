@@ -135,7 +135,37 @@ def check_pins(cli):
         if lib.get("name") == "ArduinoBLE": got = lib.get("version")
     if got != LIB_PIN: die(f"ArduinoBLE is {got}, pinned {LIB_PIN} (--allow-unpinned to override)")
 
+def check_ram_symbols(out_dir):
+    """OTA gate: copy-down and code-flash driver must link into SRAM.
+    A flash-resident copy-down would erase itself."""
+    elfs = sorted(out_dir.glob("*.elf"))
+    if len(elfs) != 1: die(f"expected one .elf for RAM proof, got {[e.name for e in elfs]}")
+    nm = shutil.which("arm-none-eabi-nm")
+    if not nm:
+        cands = sorted((Path.home()/".arduino15/packages/arduino/tools").glob("arm-none-eabi-gcc/*/bin/arm-none-eabi-nm"))
+        nm = str(cands[-1]) if cands else None
+    if not nm: die("arm-none-eabi-nm not found; cannot prove RAM placement")
+    out = subprocess.run([nm, str(elfs[0])], capture_output=True, text=True)
+    if out.returncode: die("nm failed on linked ELF")
+    syms = {}
+    for line in out.stdout.splitlines():
+        m = re.match(r"([0-9a-fA-F]+) . (.+)$", line.strip())
+        if m: syms[m.group(2)] = int(m.group(1), 16) & ~1
+    wanted = [k for k in syms if "otaCopyDownAndReset" in k and "veneer" not in k]
+    wanted += [k for k in ("r_flash_lp_cf_erase", "r_flash_lp_cf_write") if k in syms]
+    if len(wanted) != 3: die(f"RAM proof symbols missing: {wanted}")
+    for k in wanted:
+        if not (0x20000000 <= syms[k] < 0x20008000):
+            die(f"{k} at {syms[k]:#x}, not in SRAM; refusing OTA build")
+        print(f"RAM proof: {k} at {syms[k]:#010x}")
+
 def build(args, out_dir):
+    if args.bridge_fs_verified:
+        sketch = REPO / "firmware/milker_uno_r4"
+        missing = [n for n in ("r_flash_lp_cf.c", "r_flash_lp_cf.h") if not (sketch/n).is_file()]
+        if missing:
+            die("OTA gate on but builder-supplied code-flash driver missing "
+                f"({', '.join(missing)}); see docs/OTA-FLASH-DRIVER.md")
     cli = arduino_cli()
     if not args.allow_unpinned: check_pins(cli)
     v = parse_version(args.version); bid = check_build_id(args.build_id)
@@ -158,6 +188,7 @@ def build(args, out_dir):
     r = subprocess.run(cmd, capture_output=True, text=True)
     sys.stdout.write(r.stdout); sys.stderr.write(r.stderr)
     if r.returncode: die("compile failed")
+    if args.bridge_fs_verified: check_ram_symbols(out_dir)
     bins = sorted(out_dir.glob("*.bin"))
     bins = [b for b in bins if "bootloader" not in b.name] or bins
     if len(bins) != 1: die(f"expected exactly one raw .bin in output, got {[b.name for b in bins]}")

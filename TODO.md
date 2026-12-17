@@ -31,6 +31,11 @@ comfort. Nothing below is implemented until it says proven.
   staging, re-hash, RAM copy-down, direct reset); signed build 4 BLE INFO
   18.6 s after APPLY, no USB/manual reset. OTA ceiling now 122880 B.
   Boards still on released build 3 need one USB seed (or host reset) first.
+- **Original MIT code-flash driver**: not shipped. RA4M1 manual does not
+  document the P/E sequencer and related manuals conflict on command
+  values and timings; OTA uses a builder-supplied driver meanwhile
+  (docs/OTA-FLASH-DRIVER.md). Revisit only with published sequencer
+  facts or a sacrificial-board proof, plus a fresh bench OTA proof.
 - **Still open**: power loss during copy-down (no spare), small-MTU long writes. Default gate stays 0 in source;
   configured builds inject gate + public key (tools/release.py).
 

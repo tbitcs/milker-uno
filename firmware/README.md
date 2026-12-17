@@ -252,9 +252,10 @@ the bridge, then a normal USB upload; deeper ROM DFU/rfp-cli exists).
 **Default builds refuse updates.** With no public key configured and
 the bridge-filesystem hardware-proof gate closed, INFO capability bit
 0x04 is clear and BEGIN fails with error 4 (unconfigured). Do not treat
-the presence of these characteristics as a working updater until the
-you have configured your own signing key and enabled the gate in a
-reviewed build. The reference-unit proofs are on record in spec 002;
+the presence of these characteristics as a working updater until
+you have configured your own signing key, supplied the code-flash
+driver yourself (../docs/OTA-FLASH-DRIVER.md), and enabled the gate in
+a reviewed build. The reference-unit proofs are on record in spec 002;
 they do not configure your board.
 
 - **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
