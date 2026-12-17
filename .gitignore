@@ -24,3 +24,7 @@ __pycache__/
 # Signed release artifacts are published deliberately, not committed
 catalog*.json
 milker-uno-*.bin
+
+# Builder-supplied OTA code-flash driver, never redistributed (docs/OTA-FLASH-DRIVER.md)
+firmware/milker_uno_r4/r_flash_lp_cf.c
+firmware/milker_uno_r4/r_flash_lp_cf.h

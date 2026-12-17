@@ -55,9 +55,27 @@
 // shims to the ESP32-S3 bridge over the same ModemClass singleton the BLE
 // HCI transport uses, which is why update AT work runs in loop() between
 // BLE polls and never inside a BLE callback.
+//
+// The RA4M1 code-flash driver is NOT in this repository and is not MIT:
+// it is a builder-supplied optional dependency, obtained and reviewed
+// by the builder under its own terms and placed, uncommitted, beside
+// this sketch. See docs/OTA-FLASH-DRIVER.md for why (the Arduino core
+// ships code-flash programming disabled, and the RA4M1 hardware manual
+// does not document the flash-control registers) and for the exact
+// pinned files the proven build used. We cannot relicense Renesas
+// code, so this repository does not redistribute it.
+#if !__has_include("r_flash_lp_cf.h")
+#error "OTA gate on but r_flash_lp_cf.h missing: supply the builder-obtained code-flash driver, see docs/OTA-FLASH-DRIVER.md"
+#endif
 extern "C" {
-#include "r_flash_lp_cf.h"  // RAM code-flash driver, see otaHookApply
+#include "r_flash_lp_cf.h"  // builder-supplied RAM driver, see otaHookApply
 }
+// Our own RAM placement, independent of any driver header macro: the
+// core linker script copies .code_in_ram into SRAM inside .data.
+// tools/release.py proves the copy-down and driver symbols landed in
+// SRAM after every OTA-gate link; a flash-resident copy-down would
+// erase itself.
+#define MILKER_RAM_FUNC __attribute__((noinline, section(".code_in_ram")))
 #include <SoftwareATSE.h>
 #include <WiFiFileSystem.h>
 #endif
@@ -349,7 +367,7 @@ extern "C" char __etext, __data_start__, __data_end__;
 // RAM only: no flash code or constants may be touched here (the running
 // image is being erased). Calls only the RAM flash driver and the CMSIS
 // inline reset. Interrupts are already off.
-PLACE_IN_RAM_SECTION
+MILKER_RAM_FUNC
 static void otaCopyDownAndReset(uint32_t padded) {
   uint8_t buf[512];
   uint32_t blocks = (padded + 2047UL) / 2048UL;

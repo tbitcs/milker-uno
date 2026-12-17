@@ -1,19 +1,20 @@
 # Third-party notices
 
-Original MILKER-UNO code and documentation are MIT licensed
-([LICENSE](LICENSE)). These files are not:
+Original MILKER-UNO code and documentation in this tree are MIT licensed
+([LICENSE](LICENSE)); no restrictive vendored code ships here.
 
-| File | Origin | Terms |
-| --- | --- | --- |
-| `firmware/milker_uno_r4/r_flash_lp_cf.c` | Reduced Renesas FSP flash driver, vendored 2026-12-15 from JAndrassy/ArduinoOTA `b3e8d9c` | Renesas Electronics terms in the file header, retained unchanged. Notably: supplied for use with Renesas products, no other uses authorized, no intellectual-property license granted. |
-| `firmware/milker_uno_r4/r_flash_lp_cf.h` | Juraj Andrassy, same source | LGPL-2.1-or-later, header retained unchanged. |
-
-Both compile only when `MILKER_OTA_BRIDGE_FS_VERIFIED` is enabled; the
-default build does not include them. The Renesas terms are **not an
-open-source license**. Anyone redistributing this repository, or a
-binary built with OTA enabled, needs to satisfy themselves about those
-terms first, or remove/replace the vendored driver. This notice is a
-pointer, not legal advice.
+Optional, builder-supplied, not redistributed: the RA4M1 code-flash
+driver used only when `MILKER_OTA_BRIDGE_FS_VERIFIED` is enabled
+(`r_flash_lp_cf.c` / `.h`, gitignored, absent from a fresh clone). The
+reduced Renesas FSP driver carries Renesas Electronics terms (Renesas
+products only, no intellectual-property license granted, redistribution
+not clearly authorized) and its header is LGPL-2.1-or-later. We cannot
+relicense code we do not own, so it was removed rather than relabelled.
+Builders who enable OTA obtain it themselves under its own terms; see
+[docs/OTA-FLASH-DRIVER.md](docs/OTA-FLASH-DRIVER.md), including why the
+shipped Arduino core driver cannot self-program and why a guessed
+original driver is not shipped. This notice is a pointer, not legal
+advice.
 
 Build-time dependencies, not vendored here: Arduino Renesas UNO core
 1.5.1 and ArduinoBLE 2.1.1, under their own licenses.

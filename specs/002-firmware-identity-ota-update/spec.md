@@ -297,8 +297,8 @@ the public key via tools/release.py.
 Supersedes the bridge-apply route and the reset limitation above. APPLY
 disconnects BLE, copies the signed SPIFFS file to upper application flash
 0x22000, re-hashes it against the signed SHA-256 and checks its vector
-table, then RAM-resident code (vendored ArduinoOTA/Renesas FACI driver,
-licenses retained) erases/copies it to 0x4000 and resets via SCB AIRCR
+table, then RAM-resident code (ArduinoOTA/Renesas FACI driver; since 2026-12-16 builder-supplied
+and not redistributed, see docs/OTA-FLASH-DRIVER.md) erases/copies it to 0x4000 and resets via SCB AIRCR
 directly (NVIC_SystemReset is a flash function here). Stock bridge 0.5.2
 and the Arduino bootloader are untouched, so USB recovery always remains;
 no ESP32 bridge flash (recovery would need a physical ESP_BOOT jumper).

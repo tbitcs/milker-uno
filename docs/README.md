@@ -11,7 +11,9 @@ Current, in reading order:
 4. [../firmware/README.md](../firmware/README.md): pin map, boot state,
    GATT protocol v2, interlocks, bench mode, signed OTA.
 5. [BLE-INTEGRATION.md](BLE-INTEGRATION.md): building your own client.
-6. [../TODO.md](../TODO.md) and [../CHANGELOG.md](../CHANGELOG.md):
+6. [OTA-FLASH-DRIVER.md](OTA-FLASH-DRIVER.md): why the OTA code-flash
+   driver is builder-supplied, and how to enable OTA cleanly.
+7. [../TODO.md](../TODO.md) and [../CHANGELOG.md](../CHANGELOG.md):
    what is open, and what was proven when.
 
 Dated history, kept because the mistakes are instructive, not current

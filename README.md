@@ -107,10 +107,9 @@ and the Bluefy iPhone smoke test. A0/A1 remain product-unimplemented.
 
 ## License
 
-Original code and documentation: MIT, see [LICENSE](LICENSE),
-copyright (c) 2026 Tristen Pierson. **One exception:** the vendored
-RA4M1 code-flash files (`r_flash_lp_cf.c` / `.h`, compiled only when
-the OTA gate is enabled) carry Renesas FSP terms and LGPL-2.1-or-later
-respectively, not MIT. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-before redistributing. Arduino, EdgeLab, and the donor machine are not
+Original code and documentation in this tree: MIT, see [LICENSE](LICENSE),
+copyright (c) 2026 Tristen Pierson, with no restrictive vendored code.
+Optional OTA needs a builder-supplied RA4M1 code-flash driver that is
+not redistributed here; see [docs/OTA-FLASH-DRIVER.md](docs/OTA-FLASH-DRIVER.md)
+and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Arduino, EdgeLab, and the donor machine are not
 affiliated with or endorsing this project.
