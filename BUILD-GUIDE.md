@@ -191,12 +191,16 @@ Two more bench practicalities:
 
 **Firmware identity, signed update, and USB recovery (spec 002).**
 Builds from 1.1.0 report an INFO identity over BLE and answer bench
-`i`. Signed updates through EdgeLab stage an image over BLE into the
-bridge SPIFFS and let the existing official Arduino bridge/bootloader
-flash it in place — no custom bootloader, no rollback. Default builds
-refuse updates (no public key; hardware-proof gate closed) until the
-spec 002 proofs and owner key setup are done, and the first
-OTA-capable build goes on over USB like any other. If an apply is ever
+`i`. A signed update stages an image over BLE into the bridge SPIFFS,
+then the firmware self-programs it (upper-flash staging, re-hash, RAM
+copy-down, direct reset; images at most 122,880 bytes) and resets into
+it with no host or manual reset, proven on the reference unit
+2026-12-15 (build 4 back on BLE 18.6 s after APPLY). No custom
+bootloader, no A/B slot, no rollback. **Default builds refuse updates**
+(no public key, gate closed). Enabling OTA means generating your own
+ECDSA P-256 keypair, keeping the private half outside any repo, and
+building through tools/release.py; the first OTA-capable build goes on
+over USB like any other. If an apply is ever
 interrupted (power loss included), recovery is USB: the bridge's
 1200-baud bootloader entry, then a normal compile-and-upload pair as
 above; identify the board by USB serial first. Keep power connected
@@ -211,8 +215,8 @@ expected result is the evidence the next step stands on.
 **Step 0 — before power.** Wiring per §4, rocker off, adapter
 unplugged. No passive vent is proven: coils-off is hold, boot does not
 blow, and power-loss trapped vacuum needs the manual dump/relief path
-still open in TODO.md. Manual suction/blow selection is proven; the
-timed product release is what step 5 must prove on a given unit.
+still open in TODO.md. Selection and timed release are proven on the
+reference unit; step 5 is where you prove them on yours.
 
 **Step 1 — power-on checks (no commands sent).** Plug in, rocker on:
 fan spins immediately, pump silent, no solenoid click, no boot blow.
@@ -257,8 +261,8 @@ in firmware/README.md's bench notes. `s` must read **100%**.
 show 0x10 (possibly trapped). `v 0` is hold: expect no claimed
 release. `v 2` is yellow blow. Then repeat suction and send `x` (or
 STOP from a client): firmware must run a 2 s blow at 100% pump, then
-all off. **Time that physical release and record it** — manual
-selection is proven, product release timing is not until this runs.
+all off. **Time that physical release and record it** — proven on the
+reference unit 2026-12-15, unproven on yours until this runs.
 Hold `v 1` for 20 s: release, then a 2 s suction lockout (0x04).
 
 **Step 6 — fan relay direction.** `f 0` must stop the fan and
@@ -297,8 +301,8 @@ relay.
 | Fan | Activity/release + 90 s |
 
 Hardware layers: the rocker kills the +12V trunk; L298P thermal
-shutdown backs up the 2A ceiling. Product release timing is not
-hardware-proven until §6 step 5 runs on the unit.
+shutdown backs up the 2A ceiling. Nothing here is proven on your unit
+until §6 step 5 runs on it. See [SAFETY.md](SAFETY.md).
 
 ## 8. Adapting to a variant unit
 

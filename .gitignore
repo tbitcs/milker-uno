@@ -12,3 +12,15 @@ build/
 *.swo
 .idea/
 .vscode/
+
+# Keys and local config, never commit these
+*.pem
+*.key
+*.p12
+.env*
+milker_build_config.h
+__pycache__/
+*.pyc
+# Signed release artifacts are published deliberately, not committed
+catalog*.json
+milker-uno-*.bin

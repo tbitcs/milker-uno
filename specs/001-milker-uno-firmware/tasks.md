@@ -1,7 +1,7 @@
 # Tasks: MILKER-UNO Firmware v1
 
 **Spec**: specs/001-milker-uno-firmware/spec.md · **Plan**: plan.md
-Legend: [x] done · [ ] open · [OWNER] needs Tristen's decision
+Legend: [x] done · [ ] open · [OWNER] needs the maintainer's decision
 
 ## Phase 1 — Hardware consolidation (2026-12-08)
 

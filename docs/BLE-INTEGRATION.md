@@ -23,8 +23,11 @@ always safe, and is in fact required (§6).
 
 Match advertisements by **name or by the service UUID** — the UUID
 match keeps the device findable even if a future build renames it.
-There is no pairing secret; the safety model does not depend on one
-(the interlocks are in the firmware, §5).
+There is no pairing secret and no authentication: **any BLE client in
+radio range can command the device.** The firmware interlocks (§5)
+still apply, but they are limits, not access control. Power the device
+off when not in use; see [../SAFETY.md](../SAFETY.md) and
+[../SECURITY.md](../SECURITY.md).
 
 ## 2. GATT service
 
@@ -90,8 +93,8 @@ If vacuum may be trapped, a nonblocking 2 s yellow blow with the pump
 overridden to 100%, then all off; otherwise all off immediately.
 Host commands during a release are ignored, STOP never cancels it,
 and the release is exempt from pump/blow limits. STOP acknowledges a
-latched running-open fault. Manual blow is proven; the timed product
-release is not hardware-proven yet.
+latched running-open fault. Manual blow and the timed product release
+were proven on the reference unit 2026-12-15.
 
 ## 5. Interlocks
 
@@ -174,7 +177,7 @@ the bridge, then a normal USB upload; deeper ROM DFU/rfp-cli exists).
 the bridge-filesystem hardware-proof gate closed, INFO capability bit
 0x04 is clear and BEGIN fails with error 4 (unconfigured). Do not treat
 the presence of these characteristics as a working updater until the
-spec 002 hardware proofs are on record and the owner key is configured.
+a signing key is configured and the gate enabled in a reviewed build.
 
 - **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
   update implemented, 0x02 signature required, 0x04 configured/apply

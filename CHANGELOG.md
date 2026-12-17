@@ -1,0 +1,31 @@
+# Changelog
+
+Dates are when things were proven, not when they were hoped for.
+
+## 1.1.0, build 4 (2026-12-15)
+
+- Protocol v2 active suction/blow: red coil suction (B+/GND, D13 HIGH),
+  yellow blow (B-/GND, D13 LOW), mutually exclusive, no passive vent
+  claimed, coils-off is hold, trapped-vacuum tracking, timed active
+  release, 750 ms dead-man, 20 s suction / 10 s blow / 180 s pump limits.
+- Hardware-proven on the reference unit: physical fan, suction, hold,
+  blow, auto and final release; real BLE client connect, suction/blow/
+  off/auto, STOP release, disconnect release, ending flags 0x00.
+  Maintainer acceptance the same day.
+- Firmware identity (INFO) and signed BLE OTA: ECDSA P-256 manifest,
+  RA4M1 self-programming, 122,880 byte ceiling, self-reset proven
+  (build 4 back on BLE 18.6 s after APPLY, no USB, no manual reset).
+  Default source builds still refuse updates; USB recovery remains.
+- Host tests: OTA, actuator state machine, release tooling, docs and
+  protocol consistency, valve timestamp regression.
+
+Earlier builds 1 to 3 were bring-up and OTA-proof steps on the
+reference unit, not releases for other builders. Build 3 boards need
+one USB seed before self-reset OTA. Open and deferred items are in
+[TODO.md](TODO.md); nothing there is silently done.
+
+## Unreleased
+
+- Open-source polish: safety, security, contribution, third-party
+  notices, documentation index, CI workflow, stale-claim corrections
+  in current documents. No firmware behavior change.

@@ -31,8 +31,9 @@ wiring. The shield's two H-bridge channels are the only power stages.
   blow/pressure**, B-/GND, D13 LOW. D11 is the enable, D8 brake LOW.
   No passive vent is proven and parallel drive was wrong: coils-off
   is **hold**, and releasing possibly trapped vacuum is an active
-  2 s blow at 100% pump. Manual blow selection is proven; the timed
-  product release is **not hardware-proven yet**. The screw-plugged
+  2 s blow at 100% pump. Manual selection and the timed product
+  release were hardware-proven on the reference unit 2026-12-15
+  (physical run plus the real BLE client; see CHANGELOG.md). The screw-plugged
   right manifold barb is likely the common-gallery end, unproven,
   left alone.
 - **Fan → D7** through the owner's Songle SRD-05VDC relay module
@@ -252,7 +253,9 @@ the bridge, then a normal USB upload; deeper ROM DFU/rfp-cli exists).
 the bridge-filesystem hardware-proof gate closed, INFO capability bit
 0x04 is clear and BEGIN fails with error 4 (unconfigured). Do not treat
 the presence of these characteristics as a working updater until the
-spec 002 hardware proofs are on record and the owner key is configured.
+you have configured your own signing key and enabled the gate in a
+reviewed build. The reference-unit proofs are on record in spec 002;
+they do not configure your board.
 
 - **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
   update implemented, 0x02 signature required, 0x04 configured/apply
@@ -284,9 +287,9 @@ bench outputs with the fan on until abort, failure, timeout (120 s
 manifest / 600 s image), or disconnect; STOP stays allowed and does not
 clear the inhibit. APPLY is one-way and terminal for the boot: expect
 the link to drop, reconnect, and prove the result by re-reading INFO.
-Warn the operator to keep power connected through apply. Product
-release timing and the spec 002 hardware proofs remain open in
-TODO.md; no physical release timing is claimed.
+Warn the operator to keep power connected through apply. Residual items remain open in
+TODO.md. Release timing was proven on the reference unit
+2026-12-15; that is not a claim about any other unit.
 
 ## Build and flash notes
 
@@ -334,7 +337,7 @@ BLE host connected.
 
 The serial console echoes typed characters (with backspace editing),
 whether the terminal is the Serial Monitor or a raw terminal such as
-`screen /dev/ttyACM5 115200`. Bench mode prints nothing on its own:
+`screen /dev/ttyACM0 115200` (your node will differ). Bench mode prints nothing on its own:
 the status summary appears only when you send the `s` command, one
 line per request:
 
@@ -365,9 +368,11 @@ dump/relief item it is.
 
 ### Motor shield bench notes
 
-- **Release check (owed):** on the product build, hold vacuum, then
+- **Release check (do this on your unit):** hold vacuum, then
   STOP/`x` and time the 2 s yellow blow at 100% pump physically.
-  Manual blow selection is proven; this timing is not yet.
+  Proven on the reference unit 2026-12-15; your pneumatics are yours
+  to prove, and the blow-clear dose versus grip is still unmeasured
+  (TODO.md).
 - **Pump direction:** DIR A (D12) is set HIGH as a constant. If the
   pump blows instead of sucks at first run, either flip the DIR
   constant in the sketch or swap the two motor leads on the shield's
