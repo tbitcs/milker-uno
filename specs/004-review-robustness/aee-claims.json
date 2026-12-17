@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "claims": [
+    {
+      "id": "MILKER-ROBUST-001",
+      "kind": "claim",
+      "text": "Identical AUTO and identical post-clamp PATTERN writes are idempotent: they feed the dead-man and never restart a running cycle phase; a changed pattern in auto restarts on suction and entering AUTO starts on suction",
+      "source_ref": "specs/004-review-robustness/spec.md#adjudication",
+      "boundary": ["MILKER-UNO firmware spec 004", "host tests and compile only; not flashed, no hardware claim"],
+      "evidence": ["tests/host/test_milker_actuator.cpp TC-01/TC-02", "EdgeLab driver cadence checked 2026-12-17: refresh re-writes PUMP only"],
+      "falsification_tests": ["On a bare board, identical AUTO/PATTERN during blow restarts suction"],
+      "uncertainty": "low", "depends_on": [], "conflicts_with": [], "status": "draft"
+    },
+    {
+      "id": "MILKER-ROBUST-002",
+      "kind": "claim",
+      "text": "Dead-man is armed unconditionally with one millis sample after BLE.connected; OTA queue overflow forces safe state only when an update was already inhibited; serial RX is bounded per loop, overlong lines rejected, pump duty parsed strictly, bench console and echo kept",
+      "source_ref": "specs/004-review-robustness/spec.md#adjudication",
+      "boundary": ["MILKER-UNO firmware spec 004", "static checks and compile only; ATT proof for item 03 still owed"],
+      "evidence": ["tests/host/test_consistency.py spec004 checks"],
+      "falsification_tests": ["Malformed UPDATE flood while holding blows the hold, or a serial flood starves the actuator tick"],
+      "uncertainty": "insufficient_evidence", "depends_on": [], "conflicts_with": [], "status": "draft"
+    },
+    {
+      "id": "MILKER-ROBUST-003",
+      "kind": "claim",
+      "text": "Release tooling: unsigned precedence, no clobber, monotonic builds, strict nonempty catalog with strict base64 and length-before-unpack, structural verify without a key preserved, shadow config refused, reviewed driver blob OIDs checked only with the OTA gate on, package and --allow-unpinned kept",
+      "source_ref": "specs/004-review-robustness/spec.md#adjudication",
+      "boundary": ["tools/release.py", "ephemeral test keys only, no production key"],
+      "evidence": ["tests/host/test_release.py TC-04"],
+      "falsification_tests": ["A tampered, empty, or non-monotonic catalog verifies or is extended"],
+      "uncertainty": "low", "depends_on": [], "conflicts_with": [], "status": "draft"
+    },
+    {
+      "id": "MILKER-KIT-001",
+      "kind": "claim",
+      "text": "Kit documents are unverified planning estimates only: donor verified before buying, manual relief and pressure sensor required safety upgrades, no medical claims, and no kit is claimed qualified",
+      "source_ref": "docs/kit-and-qualification.md",
+      "boundary": ["docs/kit-and-qualification.md", "docs/bom.csv"],
+      "evidence": ["Document states gates 2-6 unpassed and the reference-unit warnings"],
+      "falsification_tests": ["Any repo text claims a qualified kit, verified price, or medical benefit"],
+      "uncertainty": "low", "depends_on": [], "conflicts_with": [], "status": "draft"
+    }
+  ]
+}

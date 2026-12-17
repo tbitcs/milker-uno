@@ -525,8 +525,13 @@ static void serviceOta(uint32_t now) {
     otaQueueOverflow = false;
     otaQueueCount = 0;
     otaQueueHead = 0;
+    bool updating = otaEngine.inhibited();
     otaEngine.onQueueOverflow();
-    forceSafeState(now);
+    // Spec 004: an overflow with no update in progress (for example
+    // malformed UPDATE writes while idle or holding) must not force
+    // the safe state and blow a trapped hold. Only an inhibited
+    // update session is shut down this way.
+    if (updating) forceSafeState(now);
   }
   if (otaQueueCount > 0) {
     bool wasInhibited = otaEngine.inhibited();
@@ -781,7 +786,19 @@ static void handleBenchLine(const char *line) {
   }
 
   if (line[0] == 'p' && line[1] == ' ' && line[2] >= '0' && line[2] <= '9') {
-    int n = atoi(line + 1);
+    // Strict numeric parse (spec 004): digits only to end of line,
+    // saturating, so trailing junk is rejected and a long digit run
+    // can never overflow atoi.
+    int n = 0;
+    bool strict = true;
+    for (const char *c = line + 2; *c; c++) {
+      if (*c < '0' || *c > '9') { strict = false; break; }
+      if (n < 1000) n = n * 10 + (*c - '0');
+    }
+    if (!strict) {
+      Serial.println("unknown command - send 'test' for help, 'x' to exit");
+      return;
+    }
     if (n > 100) n = 100;
     applyPumpCommand((uint8_t)n);       // clamps to MAX_PUMP_DUTY inside
     Serial.print("pump commanded ");
@@ -816,12 +833,20 @@ static void pollSerial() {
   static char lineBuf[24];
   static uint8_t lineLen = 0;
   static bool skipLF = false;
-  while (Serial.available() > 0) {
+  static bool overlong = false;
+  // Bounded RX work per loop pass (spec 004): a serial flood can
+  // delay, never starve, the actuator tick. The rest waits in the
+  // UART buffer for the next pass.
+  for (unsigned budget = 16; budget && Serial.available() > 0; --budget) {
     char c = (char)Serial.read();
     if (c == '\r' || c == '\n') {
       if (c == '\n' && skipLF) { skipLF = false; continue; }
       skipLF = (c == '\r');
-      if (lineLen > 0) {
+      if (overlong) {  // rejected whole, never truncated into a command
+        overlong = false;
+        lineLen = 0;
+        Serial.print("\r\n");
+      } else if (lineLen > 0) {
         Serial.print("\r\n");
         lineBuf[lineLen] = '\0';
         handleBenchLine(lineBuf);
@@ -829,12 +854,14 @@ static void pollSerial() {
       }
     } else if (c == '\b' || c == 0x7F) {
       skipLF = false;
-      if (lineLen > 0) { lineLen--; Serial.print("\b \b"); }
+      if (!overlong && lineLen > 0) { lineLen--; Serial.print("\b \b"); }
     } else if (c >= 32 && c < 127) {
       skipLF = false;
       if (lineLen < sizeof(lineBuf) - 1) {
         lineBuf[lineLen++] = c;
         Serial.write((uint8_t)c);
+      } else {
+        overlong = true;  // discard to the terminator, no echo
       }
     }
   }
@@ -963,12 +990,15 @@ void loop() {
   uint32_t now = millis();
   serviceOta(now);  // one queued update command max, between BLE polls
   bool connected = BLE.connected();
+  now = millis();  // one sample after the library calls (spec 004)
 
   // --- Actuator: release > lockouts/limits > host commands ----------------
-  // Bench mode governs the dead-man source (30 s) whenever it is active;
-  // otherwise 750 ms while connected. Trapped vacuum alone keeps the
-  // dead-man armed even if neither host is present.
-  actuator.tick(now, benchMode || connected || actuator.vacuumPossiblyTrapped(),
+  // Bench mode governs the dead-man window (30 s) whenever it is active;
+  // otherwise 750 ms. The dead-man is armed unconditionally (spec 004):
+  // expiry only acts when something is active, so a missed disconnect
+  // callback or a link the library reports down can never leave outputs
+  // running unfed. Idle expiry simply re-arms.
+  actuator.tick(now, true,
                 benchMode ? BENCH_DEADMAN_MS : DEADMAN_MS,
                 otaEngine.inhibited());
   syncOutputs();

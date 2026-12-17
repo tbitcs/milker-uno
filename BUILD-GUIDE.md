@@ -8,6 +8,10 @@ the same unit (or a close variant) on the bench, a multimeter, and
 basic soldering/screw-terminal skills. The firmware and protocol
 reference is [firmware/README.md](firmware/README.md); the wiring
 pictorial is [docs/topview-diagram.png](docs/topview-diagram.png).
+For kit planning paths, unverified cost estimates, and the
+qualification gates no build here has passed, see
+[docs/kit-and-qualification.md](docs/kit-and-qualification.md); this
+guide remains the record of the one reference conversion.
 
 ---
 

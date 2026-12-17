@@ -1,0 +1,39 @@
+path,item,specification,example part,substitute rule,qty,unit cost low,unit cost high,currency,source,date accessed or unverified,notes
+AB,Controller,5 V UNO R4 WiFi RA4M1 and bridge,UNO R4 WiFi,Exact board only,1,25,45,USD,US planning estimate only,unverified,Confirm board serial locally
+AB,Dual bridge,L298P Rev3 pinout and clamps,Official Arduino Motor Shield Rev3,Requalify PCB and thermal envelope,1,24,45,USD,US planning estimate only,unverified,Conditional on E
+AB,Fan relay,5 V input HIGH jumper DC NC contact rated for fan surge,SRD-05VDC-SL-C module,Verify module logic and coil suppression,1,4,12,USD,US planning estimate only,unverified,Relay marking alone insufficient
+AB,Cable,USB data capable,USB-C data lead,Confirm enumeration,1,4,12,USD,US planning estimate only,unverified,Service disconnected from loads
+AB,Trunk protection,DC rated fuse plus holder and spares,Inline cartridge set,Compare clearing curves and interrupt rating,1,6,18,USD,US planning estimate only,unverified,Rating pending E
+AB,Input protection,12 V reverse block and transient clamp,Protected DC input board,Match peak current and voltage limits,1,6,25,USD,US planning estimate only,unverified,Check drop and heating
+AB,Distribution,Insulated branch block and branch fuses,Covered distribution block,All poles DC fault rated,1,8,30,USD,US planning estimate only,unverified,No doubled ferrules unless listed
+AB,Control supply,Filtered regulated UNO Vin branch,9 V buck module,Verify input dips and Vin compatibility,1,7,22,USD,US planning estimate only,unverified,Engineering split supply option budgeted
+AB,Harness,Flexible copper sized by derated ampacity and voltage drop,18 AWG trunk candidate plus signal cable,Match clamps temperature and fuses,1,9,24,USD,US planning estimate only,unverified,Lot including relay signal leads
+AB,Terminations,Rated crimp pins keyed plugs ferrules sleeves,Insulated bootlace set,Match strand size and barrel,1,8,24,USD,US planning estimate only,unverified,Lot
+AB,Mechanical,Standoffs glands locking hardware guards,Nylon standoff kit and glands,Maintain isolation and pull resistance,1,8,25,USD,US planning estimate only,unverified,Lot
+AB,Local manual dump,Bidirectional full flow one hand latching vent at chamber,Mechanical 3/2 dump with upstream shutoff,Both pressure signs rated and independent of power,1,18,65,USD,US planning estimate only,unverified,Verify switching under differential
+AB,Automatic dump,Spring open 12 V energized closed bidirectional zero differential,Normally open 2/2 direct acting,Full worst flow both directions,1,24,90,USD,US planning estimate only,unverified,Direct separate chamber port
+AB,Mechanical limits,Independent positive relief and vacuum breaker at chamber,Opposed relief pair,Prove setpoints tolerance and flow,1,30,130,USD,US planning estimate only,unverified,Pair selected after fixture rating
+AB,Hardware interlock,Missing pulse monitor latching reset rail supervision and DC load disconnect,External watchdog and rated contactor assembly,Drops drive and dump power on fault,1,35,140,USD,US planning estimate only,unverified,Engineering allowance includes arm and stop controls
+AB,Dump driver,Protected logic level switch and matched fast coil clamp,12 V low side module,Validate decay and default off,1,6,24,USD,US planning estimate only,unverified,Outside shield channels
+AB,Pressure measurement,Signed compound gauge digital dry gas range by P3,Bipolar I2C transducer,Known transfer status and overload both signs,1,25,110,USD,US planning estimate only,unverified,No approved SKU
+AB,Sensor interface,Matched regulator pullups and level translation,Bidirectional I2C adapter,Verify rise time and voltage,1,4,16,USD,US planning estimate only,unverified,A4 A5
+AB,Liquid isolation,Rated transparent trap hydrophobic barrier replaceable elements,Inline separator set,Both directions flow and blocked rating,1,14,55,USD,US planning estimate only,unverified,Include dry sensor protection
+AB,Chamber plumbing,Independent ports tees full bore barbs clamps rated tube,Multiport adapter and spare tube set,Match ID and pressure vacuum ratings,1,15,55,USD,US planning estimate only,unverified,No common narrow neck for dumps
+AB,Fixture,Guarded rated test chamber and compliant dummy,Nonhuman load assembly,Rated beyond independent limits,1,30,125,USD,US planning estimate only,unverified,Does not include metrology
+AB,Consumables,Compatible cleaners spare seals filter hose,Maker service kit,Written material compatibility,1,10,35,USD,US planning estimate only,unverified,Single user replaceable parts
+A,Donor,Complete verified reference class with original loads housing adapter chamber sleeve,Essential as described in Path A,No blind substitutions,1,75,225,USD,US planning estimate only,unverified,Unverified planning allowance only
+B,Pump,12 V brushed diaphragm separate continuous inlet and discharge documented curves,Dual port air diaphragm pump,Meet Q and E requirements,1,25,95,USD,US planning estimate only,unverified,Marking alone insufficient
+B,Routing valve,12 V continuous direct 3/2 common to ambient at rest NC to chamber,Zero differential bidirectional poppet,Rated vacuum pressure and actual coil voltage,2,18,65,USD,US planning estimate only,unverified,Inlet and exhaust selectors
+B,Atmospheric ports,Low restriction filtered inlet and guarded exhaust,Dry gas filter and diffuser,Check loaded differential,1,6,24,USD,US planning estimate only,unverified,Separate paths
+B,Manifold,Independent branch junctions rated both signs,Two branch common header,No crossfeed in hold,1,10,38,USD,US planning estimate only,unverified,Include pump bypass protection
+B,Power,Isolated regulated 12 V DC adapter overcurrent protected,External enclosed adapter,Size from E and connector limits,1,18,55,USD,US planning estimate only,unverified,No exposed mains
+B,DC inlet,Keyed matched polarity and peak rating,Locking DC jack,Rate for measured current,1,4,15,USD,US planning estimate only,unverified,Panel mounted
+B,Rocker,DC load break positive trunk,Panel DC rocker,Above inrush and continuous requirement,1,4,14,USD,US planning estimate only,unverified,Separate from latching stop
+B,Cooling,12 V fan sized at enclosure impedance,Two wire brushless fan,Test blocked airflow fault,1,6,22,USD,US planning estimate only,unverified,NC feed
+B,Case,Guarded vents dry compartment drain separation,Vented project enclosure,Allow hot clearances and service access,1,18,65,USD,US planning estimate only,unverified,Fan guard included
+B,Air lines,Pressure and vacuum rated noncollapsing tube barbs clamps,Reinforced hose kit,Match ID chemistry and bend radius,1,10,35,USD,US planning estimate only,unverified,Dry side
+B,Cylinder,Documented bidirectional rating and independent ports,Rated chamber assembly,No brittle improvised vessels,1,25,100,USD,US planning estimate only,unverified,Qualification pending
+B,Sleeve,Removable nonporous declared materials and cleaning limits,Documented silicone insert,Verify compatibility and geometry,1,15,60,USD,US planning estimate only,unverified,No material approval assumed
+Tools,Hand tools,Insulated drivers stripper matched crimper meter and torque tool,Workshop set,Match terminal specifications,1,65,240,USD,US planning estimate only,unverified,Shared excluded
+Tools,Electrical instruments,Current limited supply scope isolated probes current probe and thermometry,Bench access allowance,Calibration and bandwidth per E,1,150,900,USD,US planning estimate only,unverified,Access or rental excluded
+Tools,Pneumatic instruments,Bipolar reference logger flow and force instrumentation calibrator,Lab access allowance,Traceable calibration and transient bandwidth,1,150,1200,USD,US planning estimate only,unverified,Access or rental excluded
