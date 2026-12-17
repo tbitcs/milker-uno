@@ -86,7 +86,11 @@ Period u16 LE, suction ms u16 LE.
 `period=clamp(period,400,30000)`;
 `suction=clamp(suction, max(100,period-10000), min(20000,period-100))`.
 Auto starts on suction, alternates suction/blow, never off. Defaults
-4000/2000; writing PATTERN in auto restarts the phase.
+4000/2000. Writing a *changed* PATTERN in auto restarts the phase on
+suction; an identical PATTERN (compared after clamping) and an
+identical VALVE auto write are idempotent: they feed the dead-man and
+never restart the phase (spec 004). Entering auto from another mode
+still starts on suction.
 
 ### STOP — any byte
 If vacuum may be trapped, a nonblocking 2 s yellow blow with the pump
@@ -119,8 +123,8 @@ hardware items.
 
 Write PUMP, VALVE, PATTERN, or STOP inside the CAPS window (750 ms)
 while anything is active **or vacuum may be trapped** — trapped hold
-counts. EdgeLab refreshes every 250 ms. Expiry and BLE disconnect run
-the active release if trapped, else all off. Commands during a
+counts. EdgeLab refreshes every 250 ms by re-writing PUMP duty only.
+Expiry and BLE disconnect run the active release if trapped, else all off. Commands during a
 release are ignored and do not feed the dead-man; wait for STATUS.
 
 ## 7. STATUS — telemetry (notify, 14 bytes)

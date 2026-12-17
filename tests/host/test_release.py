@@ -90,6 +90,68 @@ class SigningAndCatalog(unittest.TestCase):
         self.assertTrue(json.loads((out / "unsigned-release.json").read_text())["unsigned"])
         with self.assertRaises(SystemExit): R.package(args(), self.bin, self.dir / "u2")
 
+    def test_unsigned_precedence_and_no_clobber(self):
+        # --unsigned wins over a configured (even bogus) key: no catalog.
+        out = self.dir / "up"
+        R.package(args(unsigned=True, signing_key="/nonexistent/key.pem"), self.bin, out)
+        self.assertFalse((out / "catalog.json").exists())
+        before = (out / "milker-uno-1.1.0+2.bin").read_bytes()
+        with self.assertRaises(SystemExit):
+            R.package(args(unsigned=True), self.bin, out)
+        self.assertEqual((out / "milker-uno-1.1.0+2.bin").read_bytes(), before)
+
+    def test_monotonic_and_strict_catalog(self):
+        out = self.dir / "mono"
+        R.package(args(signing_key=str(self.key), build=5), self.bin, out)
+        with self.assertRaises(SystemExit):  # below, not just equal
+            R.package(args(signing_key=str(self.key), build=3), self.bin, out)
+        self.assertFalse((out / "milker-uno-1.1.0+3.bin").exists())
+        cat = out / "catalog.json"; good = cat.read_text()
+        v = SimpleNamespace(catalog=str(cat), public_key_hex="")
+        self.assertEqual(R.verify(v), 0)  # structural verify, no key
+        def broken(mutate):
+            d = json.loads(good); mutate(d); cat.write_text(json.dumps(d))
+            self.assertEqual(R.verify(v), 1); cat.write_text(good)
+        broken(lambda d: d.update(releases=[]))
+        broken(lambda d: d["releases"][0].update(manifest="!!not-b64!!"))
+        broken(lambda d: d["releases"][0].update(
+            manifest=base64.b64encode(b"x" * 10).decode()))
+        broken(lambda d: d["releases"][0].update(build="5"))
+        broken(lambda d: d["releases"][0].update(build=True))
+        cat.write_text(good.replace('"schema": 1', '"schema": 1, "schema": 1', 1))
+        self.assertEqual(R.verify(v), 1)  # duplicate key
+        cat.write_text(good)
+
+    def test_manifest_ranges(self):
+        for kw in (dict(build=0), dict(build=2**32), dict(build=True),
+                   dict(created=-1), dict(created=2**32)):
+            b = kw.get("build", 2); c = kw.get("created", 0)
+            with self.assertRaises(SystemExit):
+                R.manifest_bytes(IMG, (1, 1, 0), b, "", c)
+        with self.assertRaises(SystemExit):
+            R.manifest_bytes(IMG, (1, 1, 0), 2, "zzzz", 0)
+
+    def test_shadow_config_and_driver_oid(self):
+        fake = self.dir / "repo"; sketch = fake / "firmware/milker_uno_r4"
+        sketch.mkdir(parents=True)
+        a = SimpleNamespace(bridge_fs_verified=True, build=2, allow_unpinned=True,
+                            version="1.1.0", build_id="", public_key_hex="",
+                            vacuum_sensor=False)
+        old = R.REPO; R.REPO = fake
+        try:
+            (sketch / "milker_build_config.h").write_text("")
+            with self.assertRaises(SystemExit): R.build(a, self.dir / "b1")
+            (sketch / "milker_build_config.h").unlink()
+            (sketch / "r_flash_lp_cf.c").write_text("not the driver")
+            (sketch / "r_flash_lp_cf.h").write_text("not the driver")
+            with self.assertRaises(SystemExit): R.build(a, self.dir / "b2")
+        finally:
+            R.REPO = old
+        self.assertEqual(R.DRIVER_BLOB_OIDS["r_flash_lp_cf.c"],
+                         "00b376fc2237c0dffd00b05f2a04264279aabfff")
+        self.assertEqual(R.DRIVER_BLOB_OIDS["r_flash_lp_cf.h"],
+                         "d7142f6fc2ea696aacde952af19306c7144a7fb4")
+
     def test_repo_contained_key_refused(self):
         with self.assertRaises(SystemExit):
             R.sign_manifest(b"x" * 80, str(R.REPO / "key.pem"))

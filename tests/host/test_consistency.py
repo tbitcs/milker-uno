@@ -49,5 +49,18 @@ import subprocess as _sp
 _tracked=_sp.run(["git","-C",str(R),"ls-files","firmware/milker_uno_r4/r_flash_lp_cf.c","firmware/milker_uno_r4/r_flash_lp_cf.h"],capture_output=True,text=True).stdout.strip() if (R/".git").exists() else ""
 chk("vendored driver untracked", _tracked=="" and "r_flash_lp_cf.c" in (R/".gitignore").read_text())
 chk("driver doc", (R/"docs/OTA-FLASH-DRIVER.md").exists() and "builder-supplied" in ino)
+chk("spec004 overflow gated", "bool updating = otaEngine.inhibited();" in ino
+    and "if (updating) forceSafeState(now);" in ino)
+chk("spec004 deadman always", "actuator.tick(now, true," in ino
+    and ino.index("BLE.connected()") < ino.index("now = millis();  // one sample"))
+chk("spec004 serial bounded", "unsigned budget = 16" in ino and "overlong = true" in ino
+    and "Strict numeric parse" in ino and "atoi(" not in ino)
+chk("spec004 bench kept", "v 3   auto suction-blow" in ino and "Serial.write((uint8_t)c)" in ino)
+chk("spec004 idempotent", "Idempotent identical AUTO" in act and "Idempotent identical pattern" in act)
+chk("spec004 docs", (R/"docs/kit-and-qualification.md").exists()
+    and (R/"docs/bom.csv").exists()
+    and (R/"specs/004-review-robustness/spec.md").exists())
+for doc in ("docs/BLE-INTEGRATION.md","firmware/README.md"):
+    chk(f"{doc} idempotent", "idempotent" in (R/doc).read_text())
 print(f"{'FAIL '+', '.join(fails) if fails else 'consistency OK'}")
 sys.exit(1 if fails else 0)

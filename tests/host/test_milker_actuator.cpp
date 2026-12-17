@@ -146,11 +146,41 @@ int main() {
     tick(a, 20000);
     CHECK(a.coil() == COIL_BLOW && !a.releasing() && !a.suctionLockout());
     tick(a, 30000); CHECK(a.coil() == COIL_SUCTION && a.mode() == MODE_AUTO); }
-  // Pattern write in auto restarts the phase on suction.
+  // A CHANGED pattern write in auto restarts the phase on suction.
   { Actuator a; a.commandValve(3, 1000); tick(a, 3500);
     CHECK(a.coil() == COIL_BLOW);
-    a.commandPattern(4000, 2000, 3500); tick(a, 3500);
+    a.commandPattern(4100, 2000, 3500); tick(a, 3500);
     CHECK(a.coil() == COIL_SUCTION); }
+  // Spec 004: identical AUTO and identical (post-clamp) PATTERN are
+  // idempotent - no phase restart - and both still feed the dead-man.
+  { Actuator a; a.commandValve(3, 1000); tick(a, 1000); tick(a, 3500);
+    CHECK(a.coil() == COIL_BLOW && a.vacuumPossiblyTrapped());
+    CHECK(a.commandValve(3, 3500)); tick(a, 3500);
+    CHECK(a.coil() == COIL_BLOW && a.mode() == MODE_AUTO);
+    a.tick(4250, true, DEADMAN_MS, false);   // fed at 3500: inside window
+    CHECK(!a.releasing() && a.coil() == COIL_BLOW);
+    a.tick(4251, true, DEADMAN_MS, false);   // then expiry still acts
+    CHECK(a.releasing()); }
+  { Actuator a; a.commandValve(3, 1000); tick(a, 3500);
+    CHECK(a.coil() == COIL_BLOW);
+    CHECK(a.commandPattern(4000, 2000, 3500)); tick(a, 3500);
+    CHECK(a.coil() == COIL_BLOW);
+    a.tick(4250, true, DEADMAN_MS, false);
+    CHECK(!a.releasing()); }
+  // Clamp-identical is identical: 0/0 clamps to the 400/100 in force.
+  { Actuator a; a.commandPattern(400, 100, 1000); a.commandValve(3, 1000);
+    tick(a, 1250); CHECK(a.coil() == COIL_BLOW);
+    CHECK(a.commandPattern(0, 0, 1250)); tick(a, 1250);
+    CHECK(a.coil() == COIL_BLOW && a.pattern().periodMs == 400); }
+  // Entering AUTO from another mode still starts on suction, and a
+  // long-running cycle rebases instead of inverting at signed age.
+  { Actuator a; a.commandValve(3, 1000); tick(a, 3500);
+    a.commandValve(0, 3500); a.commandValve(3, 3600); tick(a, 3600);
+    CHECK(a.coil() == COIL_SUCTION); }
+  { Actuator a; a.commandValve(3, 0);
+    tick(a, 2147480000u); CHECK(a.coil() == COIL_SUCTION);
+    tick(a, 2147482500u); CHECK(a.coil() == COIL_BLOW);
+    tick(a, 2147486500u); CHECK(a.coil() == COIL_BLOW); }  // past 2^31
 
   // 20 s suction limit: release, then 2 s suction lockout (flag from
   // the trip). Suction gated in lockout, blow still allowed.

@@ -42,7 +42,9 @@ def check_build_id(s):
 
 def manifest_bytes(img, version, build, build_id, created):
     if not (1 <= len(img) <= MAX_IMAGE): die(f"image size {len(img)} outside 1..{MAX_IMAGE}")
-    if build < 1: die("build must be >= 1")
+    if type(build) is not int or not 1 <= build <= 0xffffffff: die("build must be an int in 1..4294967295")
+    if type(created) is not int or not 0 <= created <= 0xffffffff: die("created must be an int in 0..4294967295")
+    check_build_id(build_id)
     m = bytearray(80)
     m[0:4] = b"MFM1"; m[4] = 1            # schema; m[5] flags = 0
     struct.pack_into("<H", m, 6, 80)
@@ -89,7 +91,7 @@ def sign_manifest(manifest, key_path):
         mf.write_bytes(manifest)
         r = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key),
                             "-out", str(sf), str(mf)], capture_output=True, text=True)
-        if r.returncode: die(f"openssl signing failed: {r.stderr.strip()[:200]}")
+        if r.returncode: die("openssl signing failed (stderr not echoed: it can carry key paths)")
         return der_to_raw(sf.read_bytes())
 
 def verify_signature(manifest, raw_sig, public_hex):
@@ -159,13 +161,32 @@ def check_ram_symbols(out_dir):
             die(f"{k} at {syms[k]:#x}, not in SRAM; refusing OTA build")
         print(f"RAM proof: {k} at {syms[k]:#010x}")
 
+# Reviewed builder-supplied code-flash driver, by Git blob OID (spec 004).
+# Checked only when the OTA gate is on; the driver itself is never
+# redistributed here (docs/OTA-FLASH-DRIVER.md). A Git blob OID is object
+# identification, not authenticated provenance.
+DRIVER_BLOB_OIDS = {"r_flash_lp_cf.c": "00b376fc2237c0dffd00b05f2a04264279aabfff",
+                    "r_flash_lp_cf.h": "d7142f6fc2ea696aacde952af19306c7144a7fb4"}
+
 def build(args, out_dir):
+    sketch = REPO / "firmware/milker_uno_r4"
+    if (sketch / "milker_build_config.h").exists():
+        die("shadow milker_build_config.h in the sketch directory would "
+            "override the injected identity; refusing")
+    if type(args.build) is not int or not 1 <= args.build <= 0xffffffff:
+        die("build must be an int in 1..4294967295")
     if args.bridge_fs_verified:
-        sketch = REPO / "firmware/milker_uno_r4"
-        missing = [n for n in ("r_flash_lp_cf.c", "r_flash_lp_cf.h") if not (sketch/n).is_file()]
+        missing = [n for n in DRIVER_BLOB_OIDS if not (sketch/n).is_file()]
         if missing:
             die("OTA gate on but builder-supplied code-flash driver missing "
                 f"({', '.join(missing)}); see docs/OTA-FLASH-DRIVER.md")
+        for name, oid in DRIVER_BLOB_OIDS.items():
+            path = sketch / name
+            if path.is_symlink(): die(f"code-flash driver {name} is a symlink; refusing")
+            data = path.read_bytes()
+            got = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+            if got != oid:
+                die(f"code-flash driver {name} differs from the reviewed Git blob; refusing")
     cli = arduino_cli()
     if not args.allow_unpinned: check_pins(cli)
     v = parse_version(args.version); bid = check_build_id(args.build_id)
@@ -190,7 +211,7 @@ def build(args, out_dir):
     if r.returncode: die("compile failed")
     if args.bridge_fs_verified: check_ram_symbols(out_dir)
     bins = sorted(out_dir.glob("*.bin"))
-    bins = [b for b in bins if "bootloader" not in b.name] or bins
+    bins = [b for b in bins if "bootloader" not in b.name]  # never fall back to a bootloader image
     if len(bins) != 1: die(f"expected exactly one raw .bin in output, got {[b.name for b in bins]}")
     return bins[0]
 
@@ -202,53 +223,99 @@ def package(args, bin_path, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     artifact = f"milker-uno-{args.version}+{args.build}.bin"
     if not re.fullmatch(r"milker-uno-\d+\.\d+\.\d+\+\d+\.bin", artifact): die("unsafe artifact name")
-    (out_dir / artifact).write_bytes(img)
+    dest = out_dir / artifact
+    if dest.exists() or dest.is_symlink():
+        die(f"artifact {artifact} already exists; releases are never clobbered")
     entry = {"version": args.version, "build": args.build, "buildId": bid,
              "targetId": TARGET_ID, "protocolVersion": 1, "artifact": artifact,
              "size": len(img), "sha256": hashlib.sha256(img).hexdigest(),
              "manifest": base64.b64encode(mf).decode(), "notes": args.notes or ""}
-    key = args.signing_key or os.environ.get("MILKER_OTA_SIGNING_KEY")
-    if not key:
-        if not args.unsigned: die("no signing key; pass --signing-key/MILKER_OTA_SIGNING_KEY or --unsigned for a dry run")
+    # --unsigned takes precedence over any configured key (spec 004):
+    # a dry run can never quietly become a signed catalog entry.
+    if args.unsigned:
+        with dest.open("xb") as f: f.write(img)
         (out_dir / "unsigned-release.json").write_text(json.dumps(
             {"unsigned": True, "warning": "not a catalog; devices refuse unsigned images",
              "release": entry}, indent=2) + "\n")
         print(f"unsigned dry run: {artifact} {len(img)} bytes sha256={entry['sha256']}")
         return entry
-    entry["signature"] = base64.b64encode(sign_manifest(mf, key)).decode()
+    key = args.signing_key or os.environ.get("MILKER_OTA_SIGNING_KEY")
+    if not key:
+        die("no signing key; pass --signing-key/MILKER_OTA_SIGNING_KEY or --unsigned for a dry run")
+    sig = sign_manifest(mf, key)
+    if getattr(args, "public_key_hex", "") and not verify_signature(mf, sig, args.public_key_hex):
+        die("signature does not verify against --public-key-hex; wrong signer?")
+    entry["signature"] = base64.b64encode(sig).decode()
     # Order fields as the contract shows them.
     entry = {k: entry[k] for k in ("version", "build", "buildId", "targetId",
              "protocolVersion", "artifact", "size", "sha256", "manifest",
              "signature", "notes")}
     cat_path = out_dir / "catalog.json"
     cat = {"schema": 1, "device": "milker-uno", "releases": []}
+    if cat_path.is_symlink(): die("catalog.json is a symlink; refusing")
     if cat_path.is_file():
+        # Never extend a catalog that does not itself verify (structural
+        # always; signatures too when a public key was supplied).
+        if verify(argparse.Namespace(catalog=str(cat_path),
+                public_key_hex=getattr(args, "public_key_hex", ""))):
+            die("existing catalog verification failed; refusing to extend it")
         cat = json.loads(cat_path.read_text())
-        if cat.get("schema") != 1 or cat.get("device") != "milker-uno": die("existing catalog is not schema 1 milker-uno")
-        if any(r["build"] == args.build for r in cat["releases"]):
-            die(f"build {args.build} already in catalog; builds are monotonic and never reused")
+        if any(r["build"] >= args.build for r in cat["releases"]):
+            die(f"build {args.build} is not above every catalog build; "
+                "builds are monotonic and never reused")
     cat["releases"].append(entry)
     cat["releases"].sort(key=lambda r: r["build"])
-    cat_path.write_text(json.dumps(cat, indent=2) + "\n")
+    with dest.open("xb") as f: f.write(img)
+    with tempfile.NamedTemporaryFile("w", dir=out_dir, delete=False) as tmp:
+        json.dump(cat, tmp, indent=2); tmp.write("\n")
+    os.replace(tmp.name, cat_path)
     print(f"signed: {artifact} {len(img)} bytes sha256={entry['sha256']} -> {cat_path}")
     return entry
 
 def verify(args):
-    cat_path = Path(args.catalog); cat = json.loads(cat_path.read_text())
+    """Strict catalog check (spec 004). Structural verification works
+    without a public key, exactly as before; a supplied key also checks
+    every signature. Any malformation is a FAIL, never a traceback."""
+    try:
+        return _checked_catalog(args)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError,
+            OverflowError, RecursionError, struct.error, SystemExit):
+        print("FAIL malformed catalog or verification failure")
+        return 1
+
+def _unique_keys(pairs):
+    if len(dict(pairs)) != len(pairs): raise ValueError("duplicate JSON key")
+    return dict(pairs)
+
+def _checked_catalog(args):
+    cat_path = Path(args.catalog)
+    if cat_path.stat().st_size > 4194304: return 1
+    cat = json.loads(cat_path.read_text(), object_pairs_hook=_unique_keys)
+    if not isinstance(cat, dict) or type(cat.get("schema")) is not int: return 1
+    releases = cat.get("releases")
+    if not isinstance(releases, list) or not releases: return 1  # nonempty
     problems = []
     if cat.get("schema") != 1 or cat.get("device") != "milker-uno": problems.append("catalog header")
-    builds = [r["build"] for r in cat.get("releases", [])]
+    builds = [r["build"] for r in releases]
+    if any(type(b) is not int for b in builds): return 1
     if builds != sorted(set(builds)): problems.append("builds not strictly increasing/unique")
-    for r in cat.get("releases", []):
+    for r in releases:
         tag = f"build {r.get('build')}"
+        if any(type(r[k]) is not int for k in ("build", "size", "targetId", "protocolVersion")): return 1
+        if not isinstance(r["buildId"], str): return 1
         if not re.fullmatch(r"milker-uno-\d+\.\d+\.\d+\+\d+\.bin", r.get("artifact", "")):
             problems.append(f"{tag}: unsafe artifact name"); continue
+        if r["artifact"] != "milker-uno-%s+%d.bin" % (r["version"], r["build"]): return 1
         p = cat_path.parent / r["artifact"]
+        if p.is_symlink(): return 1
         if not p.is_file(): problems.append(f"{tag}: artifact missing"); continue
-        img = p.read_bytes(); mf = base64.b64decode(r["manifest"]); sig = base64.b64decode(r["signature"])
+        if p.stat().st_size > MAX_IMAGE: return 1
+        img = p.read_bytes()
+        mf = base64.b64decode(r["manifest"], validate=True)    # strict b64
+        sig = base64.b64decode(r["signature"], validate=True)
+        if len(mf) != 80 or len(sig) != 64: return 1  # length before unpack
         v = parse_version(r["version"])
         expect = manifest_bytes(img, v, r["build"], r["buildId"], struct.unpack_from("<I", mf, 64)[0])
-        if len(mf) != 80 or len(sig) != 64: problems.append(f"{tag}: manifest/signature length")
         if mf != expect: problems.append(f"{tag}: manifest does not match artifact/identity")
         if r["size"] != len(img) or r["sha256"] != hashlib.sha256(img).hexdigest():
             problems.append(f"{tag}: size/sha256")
@@ -288,7 +355,9 @@ def main():
         if args.cmd == "build":
             out.mkdir(parents=True, exist_ok=True)
             dest = out / f"milker-uno-{args.version}+{args.build}.bin"
-            shutil.copyfile(bin_path, dest); print(f"built {dest} {dest.stat().st_size} bytes")
+            if dest.exists() or dest.is_symlink(): die(f"{dest.name} already exists; not clobbering")
+            with dest.open("xb") as f: f.write(bin_path.read_bytes())
+            print(f"built {dest} {dest.stat().st_size} bytes")
         else:
             package(args, bin_path, out)
     return 0

@@ -154,6 +154,10 @@ class Actuator {
   bool commandValve(uint8_t v, uint32_t now) {
     if (releaseActive_) return false;
     feed(now);
+    // Idempotent identical AUTO (spec 004): feeds the dead-man above,
+    // but never restarts a running cycle's phase. Entering AUTO from
+    // any other mode still starts on suction below.
+    if (mode_ == MODE_AUTO && v == MODE_AUTO) return true;
     mode_ = v <= MODE_AUTO ? (Mode)v : MODE_OFF;  // unknown -> off, never suction
     if (mode_ == MODE_AUTO) autoStartMs_ = now;   // auto starts on suction
     return true;
@@ -161,7 +165,13 @@ class Actuator {
   bool commandPattern(uint16_t period, uint16_t suction, uint32_t now) {
     if (releaseActive_) return false;
     feed(now);
-    pattern_ = clampPattern(period, suction);
+    Pattern next = clampPattern(period, suction);
+    // Idempotent identical pattern (compared after clamping, spec 004):
+    // feeds the dead-man above, no phase restart. A changed pattern
+    // in auto still restarts the phase on suction.
+    if (pattern_.periodMs == next.periodMs &&
+        pattern_.suctionMs == next.suctionMs) return true;
+    pattern_ = next;
     if (mode_ == MODE_AUTO) autoStartMs_ = now;   // restart phase, on suction
     return true;
   }
@@ -197,7 +207,7 @@ class Actuator {
   // ---- One non-blocking pass ---------------------------------------------
   // Priority: emergency release > lockouts/limits > host commands.
   // deadmanEnabled/deadmanWindowMs come from the sketch (BLE 750 ms,
-  // bench 30 s; trapped vacuum alone keeps the dead-man armed).
+  // bench 30 s; the sketch arms it unconditionally, spec 004).
   void tick(uint32_t now, bool deadmanEnabled, uint32_t deadmanWindowMs,
             bool otaInhibited) {
     if (releaseActive_) { tickRelease(now); noteRamp(now); return; }
@@ -312,7 +322,7 @@ class Actuator {
         elapsedMs(now, coilSinceMs_) >= (int32_t)RELEASE_MS)
       trapped_ = false;
   }
-  Coil desiredCoil(uint32_t now) const {
+  Coil desiredCoil(uint32_t now) {
     if (runningOpen_) return COIL_OFF;  // latched until STOP acknowledges
     Coil want = COIL_OFF;
     if (mode_ == MODE_SUCTION) want = COIL_SUCTION;
@@ -320,6 +330,7 @@ class Actuator {
     else if (mode_ == MODE_AUTO) {
       int32_t e = elapsedMs(now, autoStartMs_);
       uint32_t phase = e <= 0 ? 0 : (uint32_t)e % pattern_.periodMs;
+      if (e > 0) autoStartMs_ = now - phase;  // keep signed age short
       want = phase < pattern_.suctionMs ? COIL_SUCTION : COIL_BLOW;
     }
     if (want == COIL_SUCTION && suctionLockout()) return COIL_OFF;

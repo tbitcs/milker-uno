@@ -157,7 +157,9 @@ Period u16 LE, suction ms u16 LE. Deterministic clamps:
 `period=clamp(period,400,30000)`;
 `suction=clamp(suction, max(100,period-10000), min(20000,period-100))`.
 Auto starts on suction and alternates suction/blow, never off.
-Defaults 4000/2000. Writing PATTERN in auto restarts the phase.
+Defaults 4000/2000. A changed PATTERN in auto restarts the phase;
+identical PATTERN (post-clamp) and identical auto writes are
+idempotent, feeding the dead-man without a phase restart (spec 004).
 
 ### STOP — write, any byte
 

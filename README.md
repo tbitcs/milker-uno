@@ -63,6 +63,8 @@ session logic and must honor the 750 ms dead-man.
 | [docs/wiring-and-measurements.md](docs/wiring-and-measurements.md) | The reverse-engineering record: how the stock unit was identified and traced, measurement notes, and the design's evolution. |
 | [docs/schematic-and-wiring.md](docs/schematic-and-wiring.md) | The earlier gate-drive era design (ZX-017 gate takeover, 4PDT mode switch). **Design history, superseded** — the header note in the file says which parts are still accurate. |
 | [specs/003-active-suction-blow/](specs/003-active-suction-blow/) | Protocol v2: active red-suction/yellow-blow, trapped tracking, timed release, limits, claims and gaps. |
+| [docs/kit-and-qualification.md](docs/kit-and-qualification.md) | Kit paths and qualification gates from the 2026-12-16 external review: unverified planning estimates ([docs/bom.csv](docs/bom.csv)), donor verify-before-buy, manual relief and pressure sensor as required safety upgrades. No kit is qualified. |
+| [specs/004-review-robustness/](specs/004-review-robustness/) | The adjudicated external-review robustness set: what was accepted, rejected, and held, with claims and test cases. |
 | [docs/README.md](docs/README.md) | Documentation index, and which documents are current versus dated history. |
 | [SAFETY.md](SAFETY.md) | Plain safety warnings and residual risks. Read first. |
 | [CHANGELOG.md](CHANGELOG.md) | Releases and what was actually proven, when. |
