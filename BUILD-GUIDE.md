@@ -48,6 +48,8 @@ hoses, rocker, and adapter are the stock parts, reused.
 | **Official Arduino Motor Shield Rev3** (L298P) | Stacks on the UNO. Its two H-bridge channels are the only power stages in the build — there are no discrete driver stages and no loose components beyond modules and wire. |
 | **Songle SRD-05VDC relay module** | The common 5V relay module board (SRD-05VDC-SL-C relay, opto/input header VCC/GND/IN, and a **HIGH/LOW trigger-level jumper** — that jumper is required, check the listing photo). Gates the fan. |
 | **The stock SPF-1203 adapter** | 12V 3A, reused as-is. No new power supply. |
+| **Manual dump/relief valve — required safety item, not optional** | A hand-operated valve that vents the sleeve line to open air with no power at all. Two common forms: a push-button dump valve (press, or press-and-latch, to vent) or a miniature quarter-turn ball valve. It tees into the hose between the manifold barb and the sleeve (see §4). **Measure before buying:** the donor hose and barb sizes are not pinned in this guide — measure the manifold's brass barb outside diameter and the sleeve hose inside diameter with calipers and buy the valve ports and tee to match exactly. Specs that matter: rated for vacuum service (it must seal and not collapse under full vacuum) and for positive pressure of at least 200 kPa, several times what this class of 12V diaphragm pump can produce; seals compatible with silicone hose; mounted where a hand can reach it while the machine is worn (see §4). **Not fitted in the reference build yet** — until it is, §7's warning stands: a power loss during trapped vacuum has no manual release, and the relief is required before worn use. |
+| **Hose tee and clamps for the relief** | One hose tee for the relief branch, barbs matching the measured hose size above, plus small hose clamps for every joint you open. Same size rule: measure the hose, then buy. |
 | **Wire and terminals** | Hookup wire for the 12V bus and fan leads; the shield's screw terminals take the pump and coil leads directly; Dupont jumpers (or soldered leads) from the UNO headers to the relay module; ferrules or tinned ends for the screw terminals. |
 | **Optional, later: XGZP vacuum sensor** | XGZP6847-class I2C pressure sensor, −100…0 kPa gauge variant, address 0x6D, plus a hose tee between pump and valve block. Firmware support exists behind a build flag. **Not fitted in the reference build** — do not buy it for a first build. |
 
@@ -157,6 +159,55 @@ for all of it.
   bring-up, the jumper or the COM/NC choice is wrong — §6 has the
   two-command check that proves it.
 
+### Manual relief valve — required safety fitting
+
+The electrical build above is complete without this part; the
+machine is not safe to wear without it. Coils-off is hold and there
+is no passive vent: today the only release for trapped vacuum is the
+firmware's powered 2 s blow. If power dies (adapter unplugged,
+rocker knocked off, UNO dead) while vacuum is trapped, nothing in
+the electronics can let it go. The manual relief is the release
+that works with the machine completely dead.
+
+**Where it goes.** In the hose run between the manifold's brass
+barb and the sleeve, as close to the sleeve end as the hose routing
+allows. Cut the hose, land the tee in the run (hose on two arms,
+clamps on both), and land the relief valve on the tee's branch arm.
+The valve's outlet vents to open air — no hose on it, and nothing
+capping it. Mount or route the valve so the hand wearing the machine
+can reach and work it without looking: on the sleeve line near the
+sleeve, or panel-mounted on the enclosure within arm's reach. A
+relief buried inside the box is not a relief.
+
+**Assembly order.** Power off, adapter unplugged, machine not worn.
+
+1. Measure the barb and hose (§2) and confirm the tee and valve
+   match before cutting anything.
+2. Cut the sleeve hose at the chosen point; fit the tee; clamp both
+   run joints.
+3. Fit the relief valve on the branch arm; clamp it. Work the valve
+   by hand: it must open and close with a definite feel, and spring
+   or sit shut on its own.
+4. Check the rest of the hose run is undisturbed and every clamp is
+   snug.
+
+**Leak check.** Valve closed. Run the §6 step 4/5 bench checks:
+pump at low duty, suction selected, fingertip at the sleeve end of
+the line. The vacuum must hold exactly as it did before the tee
+went in — fingertip held, no hiss at the tee, valve, or clamps.
+Then hold (`v 0`) for a minute: a vacuum that fades on its own is a
+leak at a joint you touched; re-seat and re-clamp before going on.
+
+**Function test — the whole point of the part.** Bench only, not
+worn. Trap vacuum at low pump (step 5's `p 30`, `v 1`, fingertip
+held). Now switch the rocker **off** — controller dead, no firmware,
+no blow. Open the relief by hand: the vacuum must release
+immediately and completely. If it does not, the valve is on the
+wrong side of a check path, undersized, or blocked; fix the
+plumbing, not the test. Repeat once with the adapter unplugged.
+Only a relief that passes dead is fitted; everything else is a
+valve decoration.
+
 ## 5. Firmware: build and flash
 
 Board: Arduino UNO R4 WiFi. Core: `arduino:renesas_uno`. FQBN:
@@ -219,9 +270,11 @@ expected result is the evidence the next step stands on.
 
 **Step 0 — before power.** Wiring per §4, rocker off, adapter
 unplugged. No passive vent is proven: coils-off is hold, boot does not
-blow, and power-loss trapped vacuum needs the manual dump/relief path
-still open in TODO.md. Selection and timed release are proven on the
-reference unit; step 5 is where you prove them on yours.
+blow, and power-loss trapped vacuum is released only by the manual
+relief in §4 — fit it and pass its leak check and dead-machine
+function test there as part of this bring-up. Selection and timed
+release are proven on the reference unit; step 5 is where you prove
+them on yours.
 
 **Step 1 — power-on checks (no commands sent).** Plug in, rocker on:
 fan spins immediately, pump silent, no solenoid click, no boot blow.
@@ -291,8 +344,11 @@ dead-man, disconnect, bench exit, and limit trips run a nonblocking
 a release are ignored; STOP never cancels it. Priority: emergency
 release > lockouts/limits > host commands. Boot/reset is outputs off
 with no boot blow (enables low first, directions written after
-pinMode, D12 HIGH); power-loss trapped vacuum and manual dump/relief
-remain residual hardware items. The fan defaults on through the NC
+pinMode, D12 HIGH). One gap the firmware cannot close: **until the
+manual relief (§4) is fitted, a power loss during trapped vacuum has
+no manual release** — the machine holds its vacuum with no way to
+dump it by hand. The relief is required before worn use, not an
+upgrade to get around to. The fan defaults on through the NC
 relay.
 
 | Limit | Behavior |

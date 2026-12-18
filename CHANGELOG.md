@@ -26,6 +26,11 @@ one USB seed before self-reset OTA. Open and deferred items are in
 
 ## Unreleased
 
+- Manual dump/relief valve documented as a required safety item:
+  parts-list entry with buying specs in BUILD-GUIDE §2, a fitting
+  section with leak check and dead-machine function test in §4, and
+  matching wording in SAFETY.md. Documentation only — the parts are
+  not bought and nothing is fitted or proven yet (TODO.md).
 - Removed the restrictive vendored Renesas code-flash driver from the
   tree; this tree is MIT throughout. OTA is now a builder-supplied
   optional dependency (pinned source, gitignored, RAM placement proven

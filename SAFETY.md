@@ -14,9 +14,12 @@ do not build it.
   not pressure limits, and cannot know what your pneumatics produce.
 - **No fitted manual relief.** Coils-off is hold, not release. With no
   power the firmware can release nothing, and boot deliberately does
-  not blow. Before use, have a proven way to break the seal or dump
-  pressure instantly by hand, and test it. Fitting a real manual
-  dump/relief is the top open item in [TODO.md](TODO.md).
+  not blow: a power loss during trapped vacuum has no manual release
+  until the relief is fitted. The manual dump/relief valve is a
+  required part of the build, specified in the build guide's parts
+  list and fitting section, and it is **required before worn use** —
+  fitted, leak-checked, and proven by hand with the power off. It is
+  the top open item in [TODO.md](TODO.md) until then.
 - **STOP is an active blow, and blow grips.** STOP, dead-man expiry,
   and disconnect run a 2 second blow at 100% pump when vacuum may be
   trapped. That clears trapped vacuum on the reference unit, but the

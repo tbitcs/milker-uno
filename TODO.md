@@ -48,7 +48,13 @@ comfort. Nothing below is implemented until it says proven.
   Bluefy phone smoke test still owed.
 - **Manual dump/relief**: boot/reset is outputs off with no boot blow,
   and firmware cannot release vacuum with no power. Power-loss trapped
-  vacuum needs a fitted or proven manual dump/relief path.
+  vacuum needs a fitted or proven manual dump/relief path. Status
+  2026-12-18: now specified as a required safety item in BUILD-GUIDE
+  §2 (parts list) and §4 (fitting, leak check, dead-machine function
+  test), and SAFETY.md calls it required before worn use. Owner has
+  deferred buying the parts; nothing is fitted or proven yet, so this
+  item stays open at the top of the list until the valve is on the
+  machine and has passed the §4 function test.
 - **Screw-plugged right manifold barb**: likely the common-gallery end,
   unproven, left alone.
 - **Channel B product confirmation**: timestamp-inversion root cause
