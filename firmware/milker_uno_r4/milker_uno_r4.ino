@@ -48,6 +48,7 @@
 #include "milker_actuator.h"
 #include "milker_identity.h"
 #include "milker_ota.h"
+#include "milker_reboot.h"
 
 #if MILKER_OTA_BRIDGE_FS_VERIFIED
 // Stock-core bridge adapters, compiled only behind the hardware-proof
@@ -165,6 +166,18 @@ BLECharacteristic updateCharacteristic(
 // second notify characteristic.
 BLECharacteristic updateStatusCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a", BLERead, 24, true);
+
+// REBOOT (write, 1 byte, any value): standalone reset on command
+// (spec 006). BISECT VARIANT (build 9 bench bisect, 2026-12-22):
+// this branch carries spec 006 WITHOUT spec 005, so there is no
+// bond store; the gate is fed bondCount 0 / linkEncrypted false,
+// which the pure policy reads as permitted (the command is open
+// while no bonds exist). Everything on the connection path - the
+// characteristic, its callback, the loop service - is identical
+// to build 8's spec 006 delta.
+BLEByteCharacteristic rebootCharacteristic(
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f720b",
+    BLEWrite | BLEWriteWithoutResponse);
 
 // ---------------------------------------------------------------------------
 // State
@@ -554,6 +567,35 @@ static void serviceOta(uint32_t now) {
 }
 
 // ---------------------------------------------------------------------------
+// REBOOT command (spec 006, bisect variant) — identical in shape to
+// build 8's service; the gate inputs are the no-bond-store stubs
+// documented at the characteristic declaration.
+// ---------------------------------------------------------------------------
+
+static bool rebootBleRequested = false;  // set by onRebootWritten
+static milker_reboot::RebootSequencer rebootSeq;
+
+static void armReboot(uint32_t now) {
+  forceSafeState(now);  // active release if trapped, else all off
+  rebootSeq.arm(now);
+}
+
+static void serviceReboot(uint32_t now) {
+  if (rebootBleRequested) {
+    rebootBleRequested = false;
+    if (!otaEngine.inhibited() &&
+        milker_reboot::rebootCommandPermitted(0, false)) {
+      armReboot(now);
+    }
+  }
+  if (rebootSeq.armed() &&
+      rebootSeq.shouldReset(now, actuator.active())) {
+    NVIC_SystemReset();  // never returns; boot is outputs off
+    while (true) {}
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Command application — the single internal command path. The BLE write
 // callbacks and the serial bench test both land here, so clamping and
 // dead-man feeding can never diverge between hosts. These functions only
@@ -602,6 +644,12 @@ static void onPatternWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
 
 static void onStopWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
   applyStopCommand();
+}
+
+// REBOOT write callback (spec 006): record the request and nothing
+// else; loop() services it through serviceReboot.
+static void onRebootWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
+  rebootBleRequested = true;
 }
 
 // UPDATE write callback: copy into the bounded queue and return. No
@@ -740,6 +788,7 @@ static void printBenchHelp() {
   Serial.println("  v 1   suction (red)   v 2   blow (yellow)");
   Serial.println("  v 3   auto suction-blow pattern (default 4s/2s)");
   Serial.println("  f 0   fan off       f 1   fan on (override until exit)");
+  Serial.println("  reboot      safe the machine and reset (spec 006)");
   Serial.println("  s     print status now");
   Serial.println("  i     print firmware identity (read-only)");
   Serial.println("  x     release if trapped, else stop; exit bench mode");
@@ -779,6 +828,15 @@ static void handleBenchLine(const char *line) {
     return;
   }
   if (strcmp(line, "test") == 0) { printBenchHelp(); return; }
+  if (strcmp(line, "reboot") == 0) {
+    if (otaEngine.inhibited()) {
+      Serial.println("update in progress - reboot refused");
+      return;
+    }
+    Serial.println("REBOOTING - outputs safed first, then reset.");
+    armReboot(millis());
+    return;
+  }
   if (otaEngine.inhibited() &&
       (line[0] == 'p' || line[0] == 'v' || line[0] == 'f')) {
     Serial.println("update in progress - outputs inhibited");
@@ -942,6 +1000,7 @@ void setup() {
   strokerService.addCharacteristic(infoCharacteristic);
   strokerService.addCharacteristic(updateCharacteristic);
   strokerService.addCharacteristic(updateStatusCharacteristic);
+  strokerService.addCharacteristic(rebootCharacteristic);
   BLE.addService(strokerService);
 
   // CAPS limits handshake: fixed for the life of the firmware build.
@@ -967,6 +1026,7 @@ void setup() {
   patternCharacteristic.setEventHandler(BLEWritten, onPatternWritten);
   stopCharacteristic.setEventHandler(BLEWritten, onStopWritten);
   updateCharacteristic.setEventHandler(BLEWritten, onUpdateWritten);
+  rebootCharacteristic.setEventHandler(BLEWritten, onRebootWritten);
   BLE.setEventHandler(BLEDisconnected, onDisconnected);
 
   actuator.feed(millis());
@@ -989,6 +1049,7 @@ void loop() {
   pollSerial();
   uint32_t now = millis();
   serviceOta(now);  // one queued update command max, between BLE polls
+  serviceReboot(now);   // spec 006: gate + safe + sequencer-driven reset
   bool connected = BLE.connected();
   now = millis();  // one sample after the library calls (spec 004)
 
