@@ -68,6 +68,7 @@
 #include "milker_actuator.h"
 #include "milker_bond.h"
 #include "milker_fault.h"
+#include "fault_capture.h"
 #include "milker_identity.h"
 #include "milker_ota.h"
 #include "milker_reboot.h"
@@ -760,53 +761,14 @@ static void serviceReboot(uint32_t now) {
 // Fault capture (build 9) — a HardFault must name itself without a
 // debugger. The core replaces the HardFault vector with its own
 // print-and-spin Stacktrace_Handler during init; setup() replaces
-// it again (the vector table is in RAM) with the handler below.
-// The handler does plain stores only: it copies CFSR/HFSR/BFAR and
-// the stacked LR/PC into a .noinit RAM slot (survives the reset,
-// not startup-zeroed) and resets, returning the machine to its
-// safe boot state. setup() then persists the record to EEPROM
-// through milker_fault.h, and the bench `fault` command reads it
-// back. Console only: the record is not on the BLE wire (INFO is
-// a fixed 32-byte layout; see milker_fault.h).
+// it again (the vector table is in RAM) with the capture handler
+// in fault_capture.cpp, which stores CFSR/HFSR/BFAR and the
+// stacked LR/PC into a .noinit RAM slot and resets. setup() then
+// persists the record to EEPROM through milker_fault.h, and the
+// bench `fault` command reads it back. Console only: the record
+// is not on the BLE wire (INFO is a fixed 32-byte layout; see
+// milker_fault.h).
 // ---------------------------------------------------------------------------
-
-struct FaultRamSlot {
-  uint32_t magic;  // FAULT_RAM_MAGIC when a capture is pending
-  milker_fault::FaultRecord rec;
-  uint32_t bootCount;  // boots since the slot was last cold
-};
-static const uint32_t FAULT_RAM_MAGIC = 0x4D464C54;  // 'MFLT'
-__attribute__((section(".noinit"))) static FaultRamSlot faultRam;
-
-extern "C" __attribute__((used, noinline)) void
-milkerFaultCapture(uint32_t *frame) {
-  faultRam.rec.cfsr = *(volatile uint32_t *)0xE000ED28;
-  faultRam.rec.hfsr = *(volatile uint32_t *)0xE000ED2C;
-  faultRam.rec.bfar = *(volatile uint32_t *)0xE000ED38;
-  faultRam.rec.stackedLr = frame[5];
-  faultRam.rec.stackedPc = frame[6];
-  faultRam.rec.build = MILKER_FW_BUILD;
-  faultRam.rec.count = 0;  // assigned at persist time
-  faultRam.magic = FAULT_RAM_MAGIC;
-  NVIC_SystemReset();  // boot is outputs off; setup() persists
-  while (true) {}
-}
-
-__attribute__((naked)) static void milkerHardFaultHandler() {
-  __asm volatile(
-      "tst lr, #4\n"
-      "ite eq\n"
-      "mrseq r0, msp\n"
-      "mrsne r0, psp\n"
-      "b milkerFaultCapture\n");
-}
-
-static void installFaultCapture() {
-  uint32_t vtor = *(volatile uint32_t *)0xE000ED08;  // SCB->VTOR
-  if (vtor == 0) return;  // no relocatable table; keep the core's
-  uint32_t *table = (uint32_t *)vtor;
-  table[3] = (uint32_t)&milkerHardFaultHandler;  // HardFault vector
-}
 
 static bool faultPersistenceAvailable() {
   return (uint32_t)(milker_fault::EEPROM_OFFSET +
@@ -843,11 +805,7 @@ static void persistFaultRecord() {
 
 static void printFaultRecord() {
   Serial.print("FAULT CAPTURE vector=");
-  uint32_t vtor = *(volatile uint32_t *)0xE000ED08;
-  uint32_t installed = vtor ? ((uint32_t *)vtor)[3] : 0;
-  Serial.print(installed == (uint32_t)&milkerHardFaultHandler
-                   ? "milker"
-                   : "core");
+  Serial.print(faultCaptureInstalled() ? "milker" : "core");
   Serial.print(" boots=");
   Serial.print((unsigned long)faultRam.bootCount);
   if (!faultPersistenceAvailable()) {
