@@ -1,9 +1,19 @@
 // fault_capture.h - HardFault capture plumbing (build 9).
-// The handler and its RAM slot live in fault_capture.cpp (a
+// The handler and its staging live in fault_capture.cpp (a
 // plain .cpp: the naked handler's extern "C" capture entry must
 // not go through the .ino prototype generator). The sketch owns
 // persistence and reporting (milker_fault.h, EEPROM, bench
 // console); this header is the seam between them.
+//
+// Staging is the RA4M1 VBATT backup registers (VBTBKR), NOT
+// SRAM: the board's boot path clears SRAM on every reset (proven
+// on the bench 2026-12-22 - a .noinit slot and a debugger-planted
+// pattern both read back zero after reset), so a RAM slot cannot
+// carry a capture across the handler's reset. VBTBKR bytes from
+// offset 4 survive a system reset (pattern-proven on the bench);
+// bytes 0..3 are cleared by the boot path and are not used. At
+// the next boot the sketch moves the staged record into EEPROM
+// (milker_fault.h) and clears the staging.
 
 #ifndef FAULT_CAPTURE_H
 #define FAULT_CAPTURE_H
@@ -12,17 +22,17 @@
 
 #include "milker_fault.h"
 
-struct FaultRamSlot {
-  uint32_t magic;  // FAULT_RAM_MAGIC when a capture is pending
-  milker_fault::FaultRecord rec;
-  uint32_t bootCount;  // boots since the slot was last cold
-};
+// Stage a capture for the next boot (the handler does this, and
+// the bench `faulttest` command does the same to prove the
+// plumbing). Plain register stores only.
+void faultStageWrite(const milker_fault::FaultRecord &rec);
 
-static const uint32_t FAULT_RAM_MAGIC = 0x4D464C54;  // 'MFLT'
+// Read a staged capture. Returns false when none is staged or
+// the staging integrity check fails (fail closed).
+bool faultStageRead(milker_fault::FaultRecord &rec);
 
-// The capture slot, in the .noinit section (survives a system
-// reset; not startup-zeroed). Defined in fault_capture.cpp.
-extern FaultRamSlot faultRam;
+// Clear the staging (after persistence, or bench `fault clear`).
+void faultStageClear();
 
 // Replace the core's print-and-spin HardFault handler with the
 // capture handler (the vector table is in RAM). Call early in

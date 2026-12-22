@@ -763,7 +763,8 @@ static void serviceReboot(uint32_t now) {
 // print-and-spin Stacktrace_Handler during init; setup() replaces
 // it again (the vector table is in RAM) with the capture handler
 // in fault_capture.cpp, which stores CFSR/HFSR/BFAR and the
-// stacked LR/PC into a .noinit RAM slot and resets. setup() then
+// stacked LR/PC into the VBATT backup registers (SRAM does not
+// survive this board's boot path) and resets. setup() then
 // persists the record to EEPROM through milker_fault.h, and the
 // bench `fault` command reads it back. Console only: the record
 // is not on the BLE wire (INFO is a fixed 32-byte layout; see
@@ -776,14 +777,12 @@ static bool faultPersistenceAvailable() {
          (uint32_t)EEPROM.length();
 }
 
-// Called once from setup(): count the boot, and if the RAM slot
-// holds a capture, persist it to EEPROM with the next count.
+// Called once from setup(): if the VBATT staging holds a
+// capture, persist it to EEPROM with the next count and clear
+// the staging.
 static void persistFaultRecord() {
-  if (faultRam.magic != FAULT_RAM_MAGIC) {
-    faultRam.bootCount = 0;
-  }
-  faultRam.bootCount++;
-  if (faultRam.magic != FAULT_RAM_MAGIC) return;
+  milker_fault::FaultRecord rec;
+  if (!faultStageRead(rec)) return;
   if (faultPersistenceAvailable()) {
     uint8_t img[milker_fault::RECORD_SIZE];
     for (uint16_t i = 0; i < milker_fault::RECORD_SIZE; i++) {
@@ -794,20 +793,18 @@ static void persistFaultRecord() {
     if (milker_fault::decodeRecord(img, prev) && prev.count < 255) {
       count = (uint8_t)(prev.count + 1);
     }
-    faultRam.rec.count = count;
-    milker_fault::encodeRecord(faultRam.rec, img);
+    rec.count = count;
+    milker_fault::encodeRecord(rec, img);
     for (uint16_t i = 0; i < milker_fault::RECORD_SIZE; i++) {
       EEPROM.update((int)(milker_fault::EEPROM_OFFSET + i), img[i]);
     }
   }
-  faultRam.magic = 0;  // persisted (or nowhere to persist); spent
+  faultStageClear();  // persisted (or nowhere to persist); spent
 }
 
 static void printFaultRecord() {
   Serial.print("FAULT CAPTURE vector=");
   Serial.print(faultCaptureInstalled() ? "milker" : "core");
-  Serial.print(" boots=");
-  Serial.print((unsigned long)faultRam.bootCount);
   if (!faultPersistenceAvailable()) {
     Serial.println(" eeprom=unavailable");
     return;
@@ -838,6 +835,7 @@ static void printFaultRecord() {
 }
 
 static void clearFaultRecord() {
+  faultStageClear();
   if (!faultPersistenceAvailable()) {
     Serial.println("FAULT record=unavailable");
     return;
@@ -1128,14 +1126,15 @@ static void handleBenchLine(const char *line) {
     // handler would, then reset; after the boot, `fault` must
     // show it persisted. Physical presence only (bench mode).
     forceSafeState(millis());
-    faultRam.rec.cfsr = 0x00008200;
-    faultRam.rec.hfsr = 0x40000000;
-    faultRam.rec.bfar = 0x20000000;
-    faultRam.rec.stackedPc = 0x0000F001;
-    faultRam.rec.stackedLr = 0x0000F005;
-    faultRam.rec.build = MILKER_FW_BUILD;
-    faultRam.rec.count = 0;
-    faultRam.magic = FAULT_RAM_MAGIC;
+    milker_fault::FaultRecord synth;
+    synth.cfsr = 0x00008200;
+    synth.hfsr = 0x40000000;
+    synth.bfar = 0x20000000;
+    synth.stackedPc = 0x0000F001;
+    synth.stackedLr = 0x0000F005;
+    synth.build = MILKER_FW_BUILD;
+    synth.count = 0;
+    faultStageWrite(synth);
     Serial.println("FAULTTEST - synthetic capture planted, resetting.");
     Serial.flush();
     NVIC_SystemReset();

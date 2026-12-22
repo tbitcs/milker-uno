@@ -1,9 +1,10 @@
 // milker_fault.h - pure (no Arduino, no I/O) codec for the
 // last-fault record (build 9). The sketch's HardFault handler
-// captures the fault registers and the stacked PC/LR into a
-// no-init RAM slot and resets; at the next boot the sketch
-// persists the record to EEPROM through this codec, and the
-// bench console reads it back with the `fault` command. The
+// captures the fault registers and the stacked PC/LR into the
+// VBATT backup registers and resets (SRAM does not survive this
+// board's boot path); at the next boot the sketch persists the
+// record to EEPROM through this codec, and the bench console
+// reads it back with the `fault` command. The
 // record exists because the build 8 connection fault could only
 // be read out with a debugger: the next fault must name itself.
 //
