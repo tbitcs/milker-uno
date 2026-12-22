@@ -62,5 +62,24 @@ chk("spec004 docs", (R/"docs/kit-and-qualification.md").exists()
     and (R/"specs/004-review-robustness/spec.md").exists())
 for doc in ("docs/BLE-INTEGRATION.md","firmware/README.md"):
     chk(f"{doc} idempotent", "idempotent" in (R/doc).read_text())
+bond=(R/"firmware/milker_uno_r4/milker_bond.h").read_text()
+chk("spec005 enc exactly four", ino.count("BLEWrite | BLEWriteWithoutResponse | BLEEncryption") == 4)
+chk("spec005 stop open", '7206", BLEWrite | BLEWriteWithoutResponse);' in ino
+    and "Deliberately NOT encryption-gated" in ino)
+chk("spec005 pairable off at setup", "BLE.setPairable(Pairable::NO);" in ino
+    and "servicePairing(now);" in ino)
+chk("spec005 callbacks", all(s in ino for s in (
+    "BLE.setStoreIRK(bondCbStoreIrk);", "BLE.setStoreLTK(bondCbStoreLtk);",
+    "BLE.setGetLTK(bondCbGetLtk);", "BLE.setGetIRKs(bondCbGetIrks);",
+    "BLE.setDisplayCode(bondCbDisplayCode);")))
+chk("spec005 bench pair", 'strcmp(line, "pair") == 0' in ino
+    and 'strcmp(line, "pair clear") == 0' in ino and "PAIRING WINDOW OPEN" in ino)
+chk("spec005 bond header", "requiresEncryptedLink" in bond
+    and "MAX_BONDS = 4" in bond and "PAIRING_WINDOW_MS = 180000" in bond
+    and (R/"tests/host/test_milker_bond.cpp").exists()
+    and (R/"specs/005-ble-authentication/spec.md").exists())
+chk("spec005 docs", "encrypted link" in (R/"docs/BLE-INTEGRATION.md").read_text()
+    and "build 7" in (R/"SECURITY.md").read_text()
+    and "Authentication (spec 005, build 7+)" in (R/"firmware/README.md").read_text())
 print(f"{'FAIL '+', '.join(fails) if fails else 'consistency OK'}")
 sys.exit(1 if fails else 0)

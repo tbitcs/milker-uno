@@ -3,9 +3,13 @@
 Honest order: manual dump/relief first, then pressure sensing, then
 comfort. Nothing below is implemented until it says proven.
 
-- **BLE authentication**: none today (SECURITY.md). Any client in range
-  can command a powered device. A design must not break the dead-man
-  or make STOP harder to send.
+- **BLE authentication**: IMPLEMENTED in source as spec 005
+  (LE Secure Connections bonding, encrypted command/update writes,
+  pairing window, STOP left open by design), built and host-proven
+  as build 7 on 2026-12-22. NOT flashed: the device still runs
+  build 6 (unauthenticated) until the owner approves the flash and
+  the on-air proof (TC-AUTH-08) runs. See
+  specs/005-ble-authentication/.
 - **Buttplug/Intiface protocol adoption**: assessed 2026-12-22
   (docs/intiface-buttplug-assessment-2026-12-22.md). No existing
   protocol matches the device; not planned. If Intiface presence is

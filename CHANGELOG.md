@@ -2,6 +2,23 @@
 
 Dates are when things were proven, not when they were hoped for.
 
+## 1.1.0, build 7 (built 2026-12-22, NOT flashed)
+
+- BLE authentication (spec 005): PUMP/VALVE/PATTERN/UPDATE require
+  an encrypted link (LE Secure Connections bonding, up to 4 bonds
+  persisted in data flash); new bonds only inside a pairing window
+  (first-run boot window or the bench `pair` command); STOP and the
+  read-only characteristics stay open on any connected link.
+  Protocol stays v2; CAPS/STATUS/INFO bytes unchanged.
+- Includes the spec 004 external-review robustness set (idempotent
+  AUTO/PATTERN writes, unconditional dead-man, OTA queue-overflow
+  gating, bounded serial console, release-tooling hardening), which
+  shipped in source on 2026-12-17 and had not been flashed either.
+- Host-proven only: full host suite, pinned-toolchain compiles,
+  signed catalog verification. The device still runs build 6; the
+  flash and the on-air proof (TC-AUTH-08) are a separate owner
+  decision. See specs/005-ble-authentication/BUILD-RECORD.md.
+
 ## 1.1.0, build 4 (2026-12-15)
 
 - Protocol v2 active suction/blow: red coil suction (B+/GND, D13 HIGH),

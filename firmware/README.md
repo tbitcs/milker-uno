@@ -115,14 +115,30 @@ One custom service; all multi-byte integers are little-endian.
 | ---- | ---- | ---------- |
 | Service | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7201` | — |
 | CAPS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7202` | Read |
-| PUMP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203` | Write (with or without response) |
-| VALVE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204` | Write (with or without response) |
-| PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write (with or without response) |
+| PUMP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203` | Write (with or without response), encrypted link required |
+| VALVE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204` | Write (with or without response), encrypted link required |
+| PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write (with or without response), encrypted link required |
 | STOP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206` | Write (with or without response) |
 | STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207` | Notify |
 | INFO | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7208` | Read |
-| UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write (with or without response) |
+| UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write (with or without response), encrypted link required |
 | UPDATE_STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a` | Read |
+
+### Authentication (spec 005, build 7+)
+
+PUMP, VALVE, PATTERN, and UPDATE require an **encrypted link**
+(LE Secure Connections bonding). On an unencrypted link the ATT
+layer answers those writes with insufficient-encryption and holds
+them unexecuted; a central is expected to pair in response. Bonds
+(up to 4) persist in the device's data flash across power cycles.
+Pairing is accepted only inside a pairing window: at boot for
+180 s while no bonds exist, otherwise only after the bench serial
+`pair` command (physical presence). STOP is deliberately **not**
+gated — it can only safe the machine and must never be harder to
+send — and CAPS, INFO, STATUS, and UPDATE_STATUS stay readable on
+any connected link. Full client contract:
+[../docs/BLE-INTEGRATION.md](../docs/BLE-INTEGRATION.md) §1 and §8;
+design and residual risks: specs/005-ble-authentication/spec.md.
 
 ### CAPS — read, 7 bytes (limits handshake)
 
@@ -356,7 +372,9 @@ Commands (one per line), `v` matching the VALVE protocol exactly:
 | `v 0` | Off/hold (both coils off, no release) |
 | `v 1` / `v 2` / `v 3` | Suction / blow / auto suction-blow |
 | `f 0` / `f 1` | Fan override off / on (until bench exit) |
-| `s` / `i` | Status now / firmware identity (read-only) |
+| `pair` | Open the 180 s pairing window (spec 005; a new host may bond) |
+| `pair clear` | Wipe all bonds; the next boot reopens the first-run window |
+| `s` / `i` | Status now / firmware identity (read-only; `i` includes the bond count) |
 | `x` | Release if trapped, else stop; exit bench mode |
 
 Every interlock stays active, the dead-man is 30 s in bench mode, and

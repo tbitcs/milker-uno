@@ -23,11 +23,29 @@ always safe, and is in fact required (§6).
 
 Match advertisements by **name or by the service UUID** — the UUID
 match keeps the device findable even if a future build renames it.
-There is no pairing secret and no authentication: **any BLE client in
-radio range can command the device.** The firmware interlocks (§5)
-still apply, but they are limits, not access control. Power the device
-off when not in use; see [../SAFETY.md](../SAFETY.md) and
-[../SECURITY.md](../SECURITY.md).
+
+**Authentication (firmware 1.1.0 build 7+, spec 005).** The command
+characteristics (PUMP, VALVE, PATTERN) and UPDATE require an
+**encrypted link**: LE Secure Connections bonding. On an unencrypted
+link those writes are answered with ATT insufficient-encryption and
+held unexecuted; your stack is expected to initiate pairing when it
+sees that error, and the held write completes once the link is
+encrypted. Bonds (up to 4) persist on the device across power
+cycles, so pairing is a one-time act per host. The device accepts a
+*new* pairing only inside a pairing window: at boot for 180 s while
+it holds no bonds, otherwise only after the operator opens a window
+from the device's USB bench console (`pair`) — plan your first-run
+UX around that, and never pair autonomously without the user's
+explicit act. When the host offers numeric comparison, the device
+displays the 6-digit code on its bench serial console and the
+confirmation happens on your side; a host with no input/output gets
+Just Works (encrypted, bonded, no MITM proof). STOP is deliberately
+not gated: it is writable on any connected link, because it can
+only safe the machine. CAPS, INFO, STATUS, and UPDATE_STATUS are
+readable unpaired. Builds before build 7 have no authentication:
+any BLE client in radio range can command them. See
+[../SECURITY.md](../SECURITY.md) for the full posture and residual
+risks.
 
 ## 2. GATT service
 
@@ -37,13 +55,13 @@ multi-byte integers are **little-endian**.
 | Role | UUID | Properties (as declared in firmware) | Payload |
 | ---- | ---- | ------------------------------------ | ------- |
 | CAPS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7202` | Read | 7 bytes |
-| PUMP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203` | Write | 1 byte |
-| VALVE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204` | Write | 1 byte |
-| PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write | 4 bytes |
+| PUMP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203` | Write, encrypted link required | 1 byte |
+| VALVE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204` | Write, encrypted link required | 1 byte |
+| PATTERN | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205` | Write, encrypted link required | 4 bytes |
 | STOP | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206` | Write | 1 byte (value ignored) |
 | STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7207` | Notify | 14 bytes |
 | INFO | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7208` | Read | 32 bytes (§10) |
-| UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write | max 72 bytes (§10) |
+| UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write, encrypted link required | max 72 bytes (§10) |
 | UPDATE_STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a` | Read | 24 bytes (§10) |
 
 A note on write flavor: the four command characteristics declare
@@ -181,8 +199,16 @@ On change and at least every 500 ms while connected.
 2. Connect, discover the service; refuse an incomplete service or bad CAPS.
 3. Read and parse CAPS (expect protocol 2 for this guide).
 4. Subscribe to STATUS.
-5. Drive and refresh inside the dead-man window while active or trapped.
-6. To end, write STOP and wait out any release in STATUS, then disconnect.
+5. **Bond before driving (build 7+).** If this host has never
+   bonded, the first command write returns insufficient-encryption:
+   initiate pairing (only on the user's explicit act), complete the
+   OS pairing flow, and confirm the link is encrypted before
+   driving. A new bond is only accepted while the device is in a
+   pairing window (§1). A bonded host skips this step: the link
+   re-encrypts from the stored bond on reconnect.
+6. Drive and refresh inside the dead-man window while active or trapped.
+7. To end, write STOP and wait out any release in STATUS, then disconnect.
+   STOP works whether or not the link is encrypted.
 
 ## 9. Minimal client checklist
 
@@ -197,6 +223,10 @@ On change and at least every 500 ms while connected.
 - [ ] Actual coil read from STATUS byte 10, mode from byte 1
 - [ ] Vacuum shown only when CAPS 0x04 is set
 - [ ] STOP on error paths; confirm outcomes from STATUS
+- [ ] Insufficient-encryption on a command write treated as
+      "pairing required" (a distinct, user-actionable state), never
+      as a generic link failure; pairing initiated only on the
+      user's explicit act
 
 ## 10. Firmware identity and signed update (INFO / UPDATE / UPDATE_STATUS)
 
@@ -212,6 +242,9 @@ There is no custom bootloader, no WiFi, no credentials, no A/B slot and
 no rollback, and **power loss during copy-down can
 leave the board needing USB recovery** (1200-baud bootloader entry via
 the bridge, then a normal USB upload; deeper ROM DFU/rfp-cli exists).
+
+UPDATE writes additionally require the encrypted link (spec 005,
+§1) on top of everything below.
 
 **Default builds refuse updates.** With no public key configured and
 the bridge-filesystem hardware-proof gate closed, INFO capability bit

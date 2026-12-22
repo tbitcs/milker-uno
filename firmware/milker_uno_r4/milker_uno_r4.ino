@@ -41,11 +41,21 @@
  * Default builds stay unconfigured (no production key, bridge filesystem
  * unverified) and refuse updates. Bench: USB serial 115200, "test" to
  * enter, status only on "s", every interlock active.
+ *
+ * BLE authentication (spec 005): PUMP/VALVE/PATTERN/UPDATE require an
+ * encrypted link (LE Secure Connections bonding; bonds persist in data
+ * flash). STOP and the read-only characteristics stay open on any
+ * connected link: STOP can only safe the machine and is never gated.
+ * Pairing is accepted only inside a pairing window (first-run boot
+ * window while no bonds exist, otherwise the bench "pair" command).
+ * Policy lives in milker_bond.h; this sketch owns the radio glue.
  */
 
 #include <ArduinoBLE.h>
+#include <EEPROM.h>
 
 #include "milker_actuator.h"
+#include "milker_bond.h"
 #include "milker_identity.h"
 #include "milker_ota.h"
 
@@ -125,20 +135,27 @@ BLEService strokerService("9e731000-4b1e-4f6a-b3c2-1a5d8e0f7201");
 BLECharacteristic capsCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7202", BLERead, 7);
 
-// PUMP (write, 1 byte): commanded pump duty 0-100, clamped to MAX_PUMP_DUTY
+// PUMP (write, 1 byte): commanded pump duty 0-100, clamped to MAX_PUMP_DUTY.
+// Spec 005: BLEEncryption - the ATT layer refuses (and holds) the write
+// on an unencrypted link; see milker_bond.h requiresEncryptedLink.
 BLEByteCharacteristic pumpCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203", BLEWrite | BLEWriteWithoutResponse);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203",
+    BLEWrite | BLEWriteWithoutResponse | BLEEncryption);
 
 // VALVE (write, 1 byte): 0=off/hold, 1=suction, 2=blow, 3=auto; unknown -> 0
 BLEByteCharacteristic valveCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204", BLEWrite | BLEWriteWithoutResponse);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204",
+    BLEWrite | BLEWriteWithoutResponse | BLEEncryption);
 
 // PATTERN (write, 4 bytes): period u16 LE, suction ms u16 LE;
 // deterministic clamps in milker_actuator.h
 BLECharacteristic patternCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205", BLEWrite | BLEWriteWithoutResponse, 4);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205",
+    BLEWrite | BLEWriteWithoutResponse | BLEEncryption, 4);
 
-// STOP (write, any byte): active release if trapped, else all off now
+// STOP (write, any byte): active release if trapped, else all off now.
+// Deliberately NOT encryption-gated (spec 005 R-5): STOP can only safe
+// the machine and must never be harder to send.
 BLEByteCharacteristic stopCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7206", BLEWrite | BLEWriteWithoutResponse);
 
@@ -157,9 +174,10 @@ BLECharacteristic infoCharacteristic(
 
 // UPDATE (write, max 72 bytes): signed-update commands, <=64-byte payloads.
 // Both write flavors declared; EdgeLab uses write-with-response.
+// Spec 005: BLEEncryption on top of the ECDSA signature gate (R-6).
 BLECharacteristic updateCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209",
-    BLEWrite | BLEWriteWithoutResponse, 72);
+    BLEWrite | BLEWriteWithoutResponse | BLEEncryption, 72);
 
 // UPDATE_STATUS (read, exactly 24 bytes): poll-only update state; no
 // second notify characteristic.
@@ -554,6 +572,120 @@ static void serviceOta(uint32_t now) {
 }
 
 // ---------------------------------------------------------------------------
+// BLE authentication (spec 005) — glue between the ArduinoBLE stack's
+// bond-storage/display callbacks and milker_bond.h. The stack calls
+// storeIRK then storeLTK back-to-back with the same identity address
+// when a pairing completes (its IDENTITY_ADDRESS handling), asks
+// getIRKs to resolve resolvable private addresses and getLTK for the
+// key on reconnect. Addresses are opaque here, in the stack's order.
+// Persistence is the whole-image EEPROM write-through: a bond change
+// happens once per completed pairing, and persisting inside the
+// callback means a reset straight after pairing cannot lose it.
+// ---------------------------------------------------------------------------
+
+static milker_bond::BondStore bondStore;
+static milker_bond::PairingWindow pairingWindow;
+static bool pairableNow = false;  // last state pushed to the stack
+
+static bool bondPersistenceAvailable() {
+  return (uint32_t)milker_bond::IMAGE_SIZE <= (uint32_t)EEPROM.length();
+}
+
+static void persistBondStore() {
+  if (!bondPersistenceAvailable()) return;  // pairing still works for
+                                            // the session; bonds just
+                                            // do not survive a reset
+  uint8_t img[milker_bond::IMAGE_SIZE];
+  uint16_t n = 0;
+  if (!milker_bond::encodeImage(bondStore, img, sizeof(img), &n)) return;
+  for (uint16_t i = 0; i < n; i++) EEPROM.update((int)i, img[i]);
+}
+
+static void loadBondStore() {
+  if (!bondPersistenceAvailable()) return;
+  uint8_t img[milker_bond::IMAGE_SIZE];
+  for (uint16_t i = 0; i < milker_bond::IMAGE_SIZE; i++) {
+    img[i] = EEPROM.read((int)i);
+  }
+  // Fail closed: a bad image leaves the store empty (decodeImage
+  // clears first), so the first-run pairing window opens at boot.
+  milker_bond::decodeImage(bondStore, img, milker_bond::IMAGE_SIZE);
+}
+
+static int bondCbStoreIrk(uint8_t *address, uint8_t *irk) {
+  bondStore.upsertIrk(address, irk);
+  persistBondStore();
+  return 1;
+}
+
+static int bondCbStoreLtk(uint8_t *address, uint8_t *ltk) {
+  bondStore.upsertLtk(address, ltk);
+  persistBondStore();
+  pairingWindow.onBondCompleted();  // a completed bond closes the window
+  return 1;
+}
+
+static int bondCbGetLtk(uint8_t *address, uint8_t *ltk) {
+  return bondStore.ltkFor(address, ltk) ? 1 : 0;
+}
+
+// Static pools the stack reads through the returned pointer arrays.
+static uint8_t irkTypes[milker_bond::MAX_BONDS];
+static uint8_t irkAddrPool[milker_bond::MAX_BONDS][6];
+static uint8_t irkPool[milker_bond::MAX_BONDS][16];
+static uint8_t *irkAddrPtrs[milker_bond::MAX_BONDS];
+static uint8_t *irkPtrs[milker_bond::MAX_BONDS];
+
+static int bondCbGetIrks(uint8_t *nIRKs, uint8_t **types,
+                         uint8_t ***addrs, uint8_t ***irks) {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < bondStore.count(); i++) {
+    const milker_bond::BondRecord &r = bondStore.at(i);
+    if (!r.hasIrk) continue;
+    irkTypes[n] = 0;  // the stack drops the identity address type on
+                      // its way to this callback; type is trace-only
+                      // in the pinned stack's resolution path
+    memcpy(irkAddrPool[n], r.address, 6);
+    memcpy(irkPool[n], r.irk, 16);
+    irkAddrPtrs[n] = irkAddrPool[n];
+    irkPtrs[n] = irkPool[n];
+    n++;
+  }
+  *nIRKs = n;
+  *types = irkTypes;
+  *addrs = irkAddrPtrs;
+  *irks = irkPtrs;
+  return 1;
+}
+
+// Numeric-comparison code display: the bench serial is the device's
+// only display. Printing here never blocks; the confirmation itself
+// happens on the central (DisplayOnly association), so a pairing with
+// no terminal attached still completes by the host's own dialog.
+static void bondCbDisplayCode(uint32_t code) {
+  Serial.print("PAIRING CODE ");
+  char digits[7];
+  digits[6] = '\0';
+  for (int i = 5; i >= 0; i--) {
+    digits[i] = (char)('0' + (code % 10));
+    code /= 10;
+  }
+  Serial.print(digits);
+  Serial.println(" - confirm on the host if it shows the same code.");
+}
+
+// Push the window state into the stack when it changes. Called from
+// loop() and once in setup(); the library default is pairable, so the
+// NO state is asserted explicitly, never assumed.
+static void servicePairing(uint32_t now) {
+  bool want = pairingWindow.isOpen(now);
+  if (want != pairableNow) {
+    pairableNow = want;
+    BLE.setPairable(want ? Pairable::YES : Pairable::NO);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Command application — the single internal command path. The BLE write
 // callbacks and the serial bench test both land here, so clamping and
 // dead-man feeding can never diverge between hosts. These functions only
@@ -730,7 +862,9 @@ static void printIdentity() {
   if (any) { for (int i = 0; i < 8; i++) Serial.write(id[i]); }
   else Serial.print("none");
   Serial.print(" target=0x23411002 protocol=2 updateProtocol=1 configured=");
-  Serial.println(otaConfigured() ? "yes" : "no");
+  Serial.print(otaConfigured() ? "yes" : "no");
+  Serial.print(" bonds=");
+  Serial.println(bondStore.count());
 }
 
 static void printBenchHelp() {
@@ -740,6 +874,8 @@ static void printBenchHelp() {
   Serial.println("  v 1   suction (red)   v 2   blow (yellow)");
   Serial.println("  v 3   auto suction-blow pattern (default 4s/2s)");
   Serial.println("  f 0   fan off       f 1   fan on (override until exit)");
+  Serial.println("  pair        open the 180 s pairing window (a new host may bond)");
+  Serial.println("  pair clear  wipe all bonds; next boot reopens the first-run window");
   Serial.println("  s     print status now");
   Serial.println("  i     print firmware identity (read-only)");
   Serial.println("  x     release if trapped, else stop; exit bench mode");
@@ -785,6 +921,17 @@ static void handleBenchLine(const char *line) {
     return;
   }
 
+  if (strcmp(line, "pair") == 0) {
+    pairingWindow.openNow(millis());
+    Serial.println("PAIRING WINDOW OPEN - 180 s. Pair from the host now; the window closes when a bond completes.");
+    return;
+  }
+  if (strcmp(line, "pair clear") == 0) {
+    bondStore.clear();
+    persistBondStore();
+    Serial.println("BONDS CLEARED - the next boot opens the first-run pairing window.");
+    return;
+  }
   if (line[0] == 'p' && line[1] == ' ' && line[2] >= '0' && line[2] <= '9') {
     // Strict numeric parse (spec 004): digits only to end of line,
     // saturating, so trailing junk is rejected and a long digit run
@@ -930,6 +1077,23 @@ void setup() {
     }
   }
 
+  // BLE authentication (spec 005): load the bond store, register the
+  // storage and display callbacks, and assert the not-pairable state
+  // before anything can connect (the library default is pairable).
+  // The first-run pairing window opens only when no bonds exist.
+  loadBondStore();
+  BLE.setStoreIRK(bondCbStoreIrk);
+  BLE.setStoreLTK(bondCbStoreLtk);
+  BLE.setGetLTK(bondCbGetLtk);
+  BLE.setGetIRKs(bondCbGetIrks);
+  BLE.setDisplayCode(bondCbDisplayCode);
+  BLE.setPairable(Pairable::NO);
+  if (milker_bond::PairingWindow::bootWindowApplies(
+          bondStore.count() == 0)) {
+    pairingWindow.openNow(millis());
+  }
+  servicePairing(millis());
+
   BLE.setLocalName("MILKER-UNO");
   BLE.setAdvertisedService(strokerService);
 
@@ -991,6 +1155,7 @@ void loop() {
   serviceOta(now);  // one queued update command max, between BLE polls
   bool connected = BLE.connected();
   now = millis();  // one sample after the library calls (spec 004)
+  servicePairing(now);  // pairing window -> setPairable, on change only
 
   // --- Actuator: release > lockouts/limits > host commands ----------------
   // Bench mode governs the dead-man window (30 s) whenever it is active;

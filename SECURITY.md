@@ -2,11 +2,23 @@
 
 Known posture, stated plainly:
 
-- **BLE control is unauthenticated.** No pairing secret, no access
-  control. Anyone in radio range can send pump, valve, pattern, and
-  stop commands to a powered device. Firmware interlocks and the
-  dead-man still apply. Power off when not in use. Authentication
-  proposals are welcome; do not assume it exists.
+- **BLE control is authenticated from firmware 1.1.0 build 7
+  (spec 005).** Pump, valve, pattern, and update writes require an
+  encrypted link (LE Secure Connections bonding); bonds persist on
+  the device (up to 4) and a new bond is accepted only inside a
+  pairing window (first-run boot window, or a window the operator
+  opens from the USB bench console). STOP stays writable on any
+  connected link by design: it can only safe the machine, and
+  authentication must never make STOP harder to send. Identity and
+  telemetry reads are likewise open. Residual risks, stated
+  plainly: a central with no display and no keyboard pairs with
+  Just Works (encryption and a bond, but no MITM proof); a central
+  that does not offer Secure Connections can still negotiate legacy
+  pairing, which the pinned stack cannot refuse; and none of this
+  bounds what a *bonded* host can command — the firmware interlocks
+  and the dead-man remain the safety layer. **Builds before build 7
+  are unauthenticated**: anyone in radio range can command them.
+  Power off when not in use.
 - **OTA is signed and off by default.** Default builds have no public
   key and a closed gate, and refuse update sessions. Enabled builds
   verify an ECDSA P-256 manifest signature before image data, require
