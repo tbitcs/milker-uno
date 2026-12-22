@@ -18,9 +18,9 @@
       checks; full host suite green.
 - [x] T006 Docs: BLE-INTEGRATION, firmware README, SECURITY,
       CHANGELOG (build 8 entry).
-- [ ] T007 Compiles on the pinned toolchain: default and
+- [x] T007 Compiles on the pinned toolchain: default and
       OTA-gate configurations.
-- [ ] T008 Signed build 8 on tower-compute (owner key, pinned
+- [x] T008 Signed build 8 on tower-compute (owner key, pinned
       driver), catalog verify, size/RAM/build-number readback.
       Build 7 superseded, never pushed (recorded).
 - [ ] T009 EdgeLab client branch: bridge reboot operation +
