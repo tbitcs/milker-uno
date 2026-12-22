@@ -1,1 +1,120 @@
-{"claims":[{"boundary":["MILKER-UNO firmware spec 005, build 7","library source read at 2.1.1 (utility/ATT.cpp read/write handlers), host tests and compiles only; not flashed, on-air behaviour is TC-AUTH-08"],"conflicts_with":[],"depends_on":[],"evidence":["tests/host/test_milker_bond.cpp TC-AUTH-04 enforcement matrix","tests/host/test_consistency.py spec005 checks","ArduinoBLE 2.1.1 utility/ATT.cpp: permissions check + holdResponse on read and write paths"],"falsification_tests":["On the real unit, an unpaired central's PUMP write changes pump state, or a held write executes after a failed pairing"],"id":"MILKER-AUTH-001","kind":"claim","source_ref":"specs/005-ble-authentication/spec.md#design-decision-recorded-not-left-open-by-the-records","status":"draft","text":"PUMP, VALVE, PATTERN, and UPDATE writes take effect only on an encrypted BLE link: the four characteristics carry the BLEEncryption permission and the pinned ArduinoBLE 2.1.1 ATT server answers an unencrypted access with ATT_ECODE_INSUFF_ENC and holds (never executes) the request until the link is encrypted","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware spec 005, build 7","host tests and library source read; persistence across a real power cycle is TC-AUTH-08"],"conflicts_with":[],"depends_on":["MILKER-AUTH-001"],"evidence":["tests/host/test_milker_bond.cpp TC-AUTH-01/TC-AUTH-02","ArduinoBLE 2.1.1 utility/L2CAPSignaling.cpp SC exchange, utility/HCI.cpp localAuthreq (SC+MITM always, bonding only with all four storage callbacks)"],"falsification_tests":["A completed pairing leaves no usable bond after a reset, or a corrupted EEPROM image yields a stored key"],"id":"MILKER-AUTH-002","kind":"claim","source_ref":"specs/005-ble-authentication/spec.md#design-decision-recorded-not-left-open-by-the-records","status":"draft","text":"Pairing is LE Secure Connections with bonding: the library SMP sets SC and MITM in its AuthReq, runs the ECDH public-key / DHKey-check exchange with f5/f6 key derivation, and the firmware persists LTK+IRK bonds (capacity 4, oldest-first eviction inside a window only) in an integrity-checked data-flash EEPROM image that decodes fail-closed to an empty table on any corruption","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware spec 005, build 7","window policy host-tested as a pure state machine; refusal of an on-air pairing attempt outside a window is TC-AUTH-08"],"conflicts_with":[],"depends_on":["MILKER-AUTH-002"],"evidence":["tests/host/test_milker_bond.cpp TC-AUTH-03 simulated-peer window script","tests/host/test_consistency.py spec005 checks (setPairable(NO) at setup, window serviced in loop)"],"falsification_tests":["A stranger central completes pairing outside any window, or a bonded host is refused re-encryption for lack of a window"],"id":"MILKER-AUTH-003","kind":"claim","source_ref":"specs/005-ble-authentication/spec.md#design-decision-recorded-not-left-open-by-the-records","status":"draft","text":"A new bond can be created only inside a pairing window: at boot for 180 s when the bond table is empty, otherwise only after the bench serial pair command (physical presence); the window closes on the first completed bond or on timeout, and the firmware holds setPairable(NO) at all other times (overriding the library's pairable-by-default); bonded reconnect and re-encryption are never window-gated","uncertainty":"insufficient_evidence"},{"boundary":["MILKER-UNO firmware spec 005, build 7","actuator and OTA host suites unchanged and green; STOP-on-unpaired-link on air is TC-AUTH-08"],"conflicts_with":[],"depends_on":[],"evidence":["tests/host/test_milker_bond.cpp TC-AUTH-04 (STOP open in the matrix)","tests/host/test_milker_actuator.cpp and test_milker_ota.cpp unchanged, full suite green","specs/005-ble-authentication/spec.md R-5"],"falsification_tests":["An unpaired central cannot STOP a running device, or any interlock/dead-man timing differs from build 6"],"id":"MILKER-AUTH-004","kind":"claim","source_ref":"specs/005-ble-authentication/spec.md#requirements","status":"draft","text":"Authentication never weakens the safety contract: STOP remains writable on any connected link (it can only safe the machine), CAPS/INFO/STATUS/UPDATE_STATUS stay readable unpaired, and the dead-man, disconnect release, interlocks, bench console, and OTA signature gates behave exactly as in build 6; pairing or encryption state never feeds the dead-man or any timer","uncertainty":"low"},{"boundary":["EdgeLab repo branch build/milker-ble-auth-2026-12-22","bridge and app tests only; not deployed, ships coordinated with the firmware flash"],"conflicts_with":[],"depends_on":["MILKER-AUTH-001"],"evidence":["EdgeLab bridge tests (typed error mapping, fake backend simulation, lease classification)","EdgeLab app unit tests (typed link error kind)"],"falsification_tests":["A pre-bond command write surfaces as a generic os_error, or the bridge pairs without an explicit app request, or the lease drops the device on pairing_required"],"id":"MILKER-AUTH-005","kind":"claim","source_ref":"specs/005-ble-authentication/spec.md#requirements","status":"draft","text":"EdgeLab client behaviour for the authenticated link: the tower bridge maps insufficient-encryption/authentication GATT failures to the typed error pairing_required and never pairs autonomously (BLE-PAIR-001 explicit-only), the Milker lease pauses and reports on pairing_required without treating it as a link drop or dead-man event and never gates STOP on pairing state, and the app surfaces pairing_required as a distinct link error the owner can act on with the existing explicit pair operation","uncertainty":"insufficient_evidence"}],"schema_version":"1.0"}
+{
+ "claims": [
+  {
+   "boundary": [
+    "MILKER-UNO firmware spec 005, build 7",
+    "library source read at 2.1.1 (utility/ATT.cpp read/write handlers), host tests and compiles only; not flashed, on-air behaviour is TC-AUTH-08"
+   ],
+   "conflicts_with": [],
+   "depends_on": [],
+   "evidence": [
+    "tests/host/test_milker_bond.cpp TC-AUTH-04 enforcement matrix (53 checks, 0 failures, local + tower)",
+    "tests/host/test_consistency.py spec005 checks (BLEEncryption on exactly PUMP/VALVE/PATTERN/UPDATE)",
+    "ArduinoBLE 2.1.1 utility/ATT.cpp: permissions check + holdResponse on read and write paths",
+    "specs/005-ble-authentication/BUILD-RECORD.md (build 7 image, signed and verified)"
+   ],
+   "falsification_tests": [
+    "On the real unit, an unpaired central's PUMP write changes pump state, or a held write executes after a failed pairing"
+   ],
+   "id": "MILKER-AUTH-001",
+   "kind": "claim",
+   "source_ref": "specs/005-ble-authentication/spec.md#design-decision-recorded-not-left-open-by-the-records",
+   "status": "draft",
+   "text": "PUMP, VALVE, PATTERN, and UPDATE writes take effect only on an encrypted BLE link: the four characteristics carry the BLEEncryption permission and the pinned ArduinoBLE 2.1.1 ATT server answers an unencrypted access with ATT_ECODE_INSUFF_ENC and holds (never executes) the request until the link is encrypted",
+   "uncertainty": "insufficient_evidence"
+  },
+  {
+   "boundary": [
+    "MILKER-UNO firmware spec 005, build 7",
+    "host tests and library source read; persistence across a real power cycle is TC-AUTH-08"
+   ],
+   "conflicts_with": [],
+   "depends_on": [
+    "MILKER-AUTH-001"
+   ],
+   "evidence": [
+    "tests/host/test_milker_bond.cpp TC-AUTH-01/TC-AUTH-02 (53 checks, 0 failures)",
+    "ArduinoBLE 2.1.1 utility/L2CAPSignaling.cpp SC exchange, utility/HCI.cpp localAuthreq (SC+MITM always, bonding only with all four storage callbacks)"
+   ],
+   "falsification_tests": [
+    "A completed pairing leaves no usable bond after a reset, or a corrupted EEPROM image yields a stored key"
+   ],
+   "id": "MILKER-AUTH-002",
+   "kind": "claim",
+   "source_ref": "specs/005-ble-authentication/spec.md#design-decision-recorded-not-left-open-by-the-records",
+   "status": "draft",
+   "text": "Pairing is LE Secure Connections with bonding: the library SMP sets SC and MITM in its AuthReq, runs the ECDH public-key / DHKey-check exchange with f5/f6 key derivation, and the firmware persists LTK+IRK bonds (capacity 4, oldest-first eviction inside a window only) in an integrity-checked data-flash EEPROM image that decodes fail-closed to an empty table on any corruption",
+   "uncertainty": "insufficient_evidence"
+  },
+  {
+   "boundary": [
+    "MILKER-UNO firmware spec 005, build 7",
+    "window policy host-tested as a pure state machine; refusal of an on-air pairing attempt outside a window is TC-AUTH-08"
+   ],
+   "conflicts_with": [],
+   "depends_on": [
+    "MILKER-AUTH-002"
+   ],
+   "evidence": [
+    "tests/host/test_milker_bond.cpp TC-AUTH-03 simulated-peer window script (53 checks, 0 failures)",
+    "tests/host/test_consistency.py spec005 checks (setPairable(NO) at setup, window serviced in loop)"
+   ],
+   "falsification_tests": [
+    "A stranger central completes pairing outside any window, or a bonded host is refused re-encryption for lack of a window"
+   ],
+   "id": "MILKER-AUTH-003",
+   "kind": "claim",
+   "source_ref": "specs/005-ble-authentication/spec.md#design-decision-recorded-not-left-open-by-the-records",
+   "status": "draft",
+   "text": "A new bond can be created only inside a pairing window: at boot for 180 s when the bond table is empty, otherwise only after the bench serial pair command (physical presence); the window closes on the first completed bond or on timeout, and the firmware holds setPairable(NO) at all other times (overriding the library's pairable-by-default); bonded reconnect and re-encryption are never window-gated",
+   "uncertainty": "insufficient_evidence"
+  },
+  {
+   "boundary": [
+    "MILKER-UNO firmware spec 005, build 7",
+    "actuator and OTA host suites unchanged and green; STOP-on-unpaired-link on air is TC-AUTH-08"
+   ],
+   "conflicts_with": [],
+   "depends_on": [],
+   "evidence": [
+    "tests/host/test_milker_bond.cpp TC-AUTH-04 (STOP open in the matrix)",
+    "tests/host/test_milker_actuator.cpp (1,354,823 checks) and test_milker_ota.cpp (104 checks) unchanged, full suite green local + tower",
+    "specs/005-ble-authentication/spec.md R-5"
+   ],
+   "falsification_tests": [
+    "An unpaired central cannot STOP a running device, or any interlock/dead-man timing differs from build 6"
+   ],
+   "id": "MILKER-AUTH-004",
+   "kind": "claim",
+   "source_ref": "specs/005-ble-authentication/spec.md#requirements",
+   "status": "draft",
+   "text": "Authentication never weakens the safety contract: STOP remains writable on any connected link (it can only safe the machine), CAPS/INFO/STATUS/UPDATE_STATUS stay readable unpaired, and the dead-man, disconnect release, interlocks, bench console, and OTA signature gates behave exactly as in build 6; pairing or encryption state never feeds the dead-man or any timer",
+   "uncertainty": "low"
+  },
+  {
+   "boundary": [
+    "EdgeLab repo branch build/milker-ble-auth-2026-12-22",
+    "bridge and app tests only; not deployed, ships coordinated with the firmware flash"
+   ],
+   "conflicts_with": [],
+   "depends_on": [
+    "MILKER-AUTH-001"
+   ],
+   "evidence": [
+    "EdgeLab bridge/tests/test_milker_auth.py (4 tests: typed error, no autonomous pairing, STOP ungated, lease pause/resume, _map_error typing); full bridge suite 205 passed",
+    "EdgeLab tests/bridge-pairing.test.ts (3 tests); gatt-links + bridge-client suites green (25 passed total); tsc --noEmit clean",
+    "EdgeLab docs/verification/milker-ble-auth-2026-12-22/RECORD.md (branch build/milker-ble-auth-2026-12-22, commit 99ad9c0f)"
+   ],
+   "falsification_tests": [
+    "A pre-bond command write surfaces as a generic os_error, or the bridge pairs without an explicit app request, or the lease drops the device on pairing_required"
+   ],
+   "id": "MILKER-AUTH-005",
+   "kind": "claim",
+   "source_ref": "specs/005-ble-authentication/spec.md#requirements",
+   "status": "draft",
+   "text": "EdgeLab client behaviour for the authenticated link: the tower bridge maps insufficient-encryption/authentication GATT failures to the typed error pairing_required and never pairs autonomously (BLE-PAIR-001 explicit-only), the Milker lease pauses and reports on pairing_required without treating it as a link drop or dead-man event and never gates STOP on pairing state, and the app surfaces pairing_required as a distinct link error the owner can act on with the existing explicit pair operation",
+   "uncertainty": "insufficient_evidence"
+  }
+ ],
+ "schema_version": "1.0"
+}
