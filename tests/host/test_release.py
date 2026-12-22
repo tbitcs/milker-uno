@@ -156,5 +156,43 @@ class SigningAndCatalog(unittest.TestCase):
         with self.assertRaises(SystemExit):
             R.sign_manifest(b"x" * 80, str(R.REPO / "key.pem"))
 
+class ArtifactRetention(unittest.TestCase):
+    """Build 9: the compiled ELF and map are retained beside the
+    catalog artifact, named after it, and never clobbered (the
+    build 8 production ELF was lost to temp-dir cleanup)."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.dir = Path(self.td.name)
+        self.bdir = self.dir / "build"; self.bdir.mkdir()
+        (self.bdir / "milker_uno_r4.ino.bin").write_bytes(IMG)
+        (self.bdir / "milker_uno_r4.ino.elf").write_bytes(b"ELF!")
+        (self.bdir / "milker_uno_r4.ino.map").write_bytes(b"MAP!")
+        self.out = self.dir / "catalog"
+
+    def tearDown(self): self.td.cleanup()
+
+    def test_retains_elf_and_map_named_after_artifact(self):
+        written = R.retain_build_artifacts(self.bdir, self.out, "1.1.0", 9)
+        self.assertEqual((self.out / "milker-uno-1.1.0+9.elf").read_bytes(), b"ELF!")
+        self.assertEqual((self.out / "milker-uno-1.1.0+9.map").read_bytes(), b"MAP!")
+        self.assertEqual(set(written), {"elf", "map"})
+
+    def test_build_kind_set_includes_bin(self):
+        written = R.retain_build_artifacts(self.bdir, self.out, "1.1.0", 9,
+                                           kinds=("bin", "elf", "map"))
+        self.assertEqual((self.out / "milker-uno-1.1.0+9.bin").read_bytes(), IMG)
+        self.assertEqual(set(written), {"bin", "elf", "map"})
+
+    def test_never_clobbers(self):
+        R.retain_build_artifacts(self.bdir, self.out, "1.1.0", 9)
+        with self.assertRaises(SystemExit):
+            R.retain_build_artifacts(self.bdir, self.out, "1.1.0", 9)
+
+    def test_missing_output_is_fatal(self):
+        (self.bdir / "milker_uno_r4.ino.elf").unlink()
+        with self.assertRaises(SystemExit):
+            R.retain_build_artifacts(self.bdir, self.out, "1.1.0", 9)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

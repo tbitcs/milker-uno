@@ -67,6 +67,7 @@
 
 #include "milker_actuator.h"
 #include "milker_bond.h"
+#include "milker_fault.h"
 #include "milker_identity.h"
 #include "milker_ota.h"
 #include "milker_reboot.h"
@@ -652,32 +653,43 @@ static int bondCbGetLtk(uint8_t *address, uint8_t *ltk) {
   return bondStore.ltkFor(address, ltk) ? 1 : 0;
 }
 
-// Static pools the stack reads through the returned pointer arrays.
-static uint8_t irkTypes[milker_bond::MAX_BONDS];
-static uint8_t irkAddrPool[milker_bond::MAX_BONDS][6];
-static uint8_t irkPool[milker_bond::MAX_BONDS][16];
-static uint8_t *irkAddrPtrs[milker_bond::MAX_BONDS];
-static uint8_t *irkPtrs[milker_bond::MAX_BONDS];
-
+// OWNERSHIP CONTRACT (build 9 fix, root-caused 2026-12-22): the
+// pinned stack's HCIClass::tryResolveAddress takes ownership of
+// everything this callback returns and delete[]s the three arrays
+// AND every per-entry buffer (HCI.cpp; the library's own
+// EncryptedBatteryMonitor example allocates with new[] for the
+// same reason). Builds 7/8 returned pointers to the static pools
+// that used to live here; the stack delete[]d static memory on
+// EVERY connection (tryResolveAddress runs from the ATT connect
+// handler, bond table empty or not), corrupting the heap free
+// list until an ATT discovery handler walked into a stomped
+// attribute object and hard-faulted. That was the build 8
+// connection fault. Everything returned here is therefore heap
+// allocated, per entry, exactly as the example does; the stack
+// frees it all. Counts are tiny (<= MAX_BONDS entries).
 static int bondCbGetIrks(uint8_t *nIRKs, uint8_t **types,
                          uint8_t ***addrs, uint8_t ***irks) {
   uint8_t n = 0;
   for (uint8_t i = 0; i < bondStore.count(); i++) {
-    const milker_bond::BondRecord &r = bondStore.at(i);
-    if (!r.hasIrk) continue;
-    irkTypes[n] = 0;  // the stack drops the identity address type on
-                      // its way to this callback; type is trace-only
-                      // in the pinned stack's resolution path
-    memcpy(irkAddrPool[n], r.address, 6);
-    memcpy(irkPool[n], r.irk, 16);
-    irkAddrPtrs[n] = irkAddrPool[n];
-    irkPtrs[n] = irkPool[n];
-    n++;
+    if (bondStore.at(i).hasIrk) n++;
   }
   *nIRKs = n;
-  *types = irkTypes;
-  *addrs = irkAddrPtrs;
-  *irks = irkPtrs;
+  *types = new uint8_t[n];
+  *addrs = new uint8_t *[n];
+  *irks = new uint8_t *[n];
+  uint8_t k = 0;
+  for (uint8_t i = 0; i < bondStore.count(); i++) {
+    const milker_bond::BondRecord &r = bondStore.at(i);
+    if (!r.hasIrk) continue;
+    (*types)[k] = 0;  // the stack drops the identity address type
+                      // on its way to this callback; type is
+                      // trace-only in the pinned stack's path
+    (*addrs)[k] = new uint8_t[6];
+    memcpy((*addrs)[k], r.address, 6);
+    (*irks)[k] = new uint8_t[16];
+    memcpy((*irks)[k], r.irk, 16);
+    k++;
+  }
   return 1;
 }
 
@@ -742,6 +754,140 @@ static void serviceReboot(uint32_t now) {
     NVIC_SystemReset();  // never returns; boot is outputs off
     while (true) {}
   }
+}
+
+// ---------------------------------------------------------------------------
+// Fault capture (build 9) — a HardFault must name itself without a
+// debugger. The core replaces the HardFault vector with its own
+// print-and-spin Stacktrace_Handler during init; setup() replaces
+// it again (the vector table is in RAM) with the handler below.
+// The handler does plain stores only: it copies CFSR/HFSR/BFAR and
+// the stacked LR/PC into a .noinit RAM slot (survives the reset,
+// not startup-zeroed) and resets, returning the machine to its
+// safe boot state. setup() then persists the record to EEPROM
+// through milker_fault.h, and the bench `fault` command reads it
+// back. Console only: the record is not on the BLE wire (INFO is
+// a fixed 32-byte layout; see milker_fault.h).
+// ---------------------------------------------------------------------------
+
+struct FaultRamSlot {
+  uint32_t magic;  // FAULT_RAM_MAGIC when a capture is pending
+  milker_fault::FaultRecord rec;
+  uint32_t bootCount;  // boots since the slot was last cold
+};
+static const uint32_t FAULT_RAM_MAGIC = 0x4D464C54;  // 'MFLT'
+__attribute__((section(".noinit"))) static FaultRamSlot faultRam;
+
+extern "C" __attribute__((used, noinline)) void
+milkerFaultCapture(uint32_t *frame) {
+  faultRam.rec.cfsr = *(volatile uint32_t *)0xE000ED28;
+  faultRam.rec.hfsr = *(volatile uint32_t *)0xE000ED2C;
+  faultRam.rec.bfar = *(volatile uint32_t *)0xE000ED38;
+  faultRam.rec.stackedLr = frame[5];
+  faultRam.rec.stackedPc = frame[6];
+  faultRam.rec.build = MILKER_FW_BUILD;
+  faultRam.rec.count = 0;  // assigned at persist time
+  faultRam.magic = FAULT_RAM_MAGIC;
+  NVIC_SystemReset();  // boot is outputs off; setup() persists
+  while (true) {}
+}
+
+__attribute__((naked)) static void milkerHardFaultHandler() {
+  __asm volatile(
+      "tst lr, #4\n"
+      "ite eq\n"
+      "mrseq r0, msp\n"
+      "mrsne r0, psp\n"
+      "b milkerFaultCapture\n");
+}
+
+static void installFaultCapture() {
+  uint32_t vtor = *(volatile uint32_t *)0xE000ED08;  // SCB->VTOR
+  if (vtor == 0) return;  // no relocatable table; keep the core's
+  uint32_t *table = (uint32_t *)vtor;
+  table[3] = (uint32_t)&milkerHardFaultHandler;  // HardFault vector
+}
+
+static bool faultPersistenceAvailable() {
+  return (uint32_t)(milker_fault::EEPROM_OFFSET +
+                    milker_fault::RECORD_SIZE) <=
+         (uint32_t)EEPROM.length();
+}
+
+// Called once from setup(): count the boot, and if the RAM slot
+// holds a capture, persist it to EEPROM with the next count.
+static void persistFaultRecord() {
+  if (faultRam.magic != FAULT_RAM_MAGIC) {
+    faultRam.bootCount = 0;
+  }
+  faultRam.bootCount++;
+  if (faultRam.magic != FAULT_RAM_MAGIC) return;
+  if (faultPersistenceAvailable()) {
+    uint8_t img[milker_fault::RECORD_SIZE];
+    for (uint16_t i = 0; i < milker_fault::RECORD_SIZE; i++) {
+      img[i] = EEPROM.read((int)(milker_fault::EEPROM_OFFSET + i));
+    }
+    milker_fault::FaultRecord prev;
+    uint8_t count = 1;
+    if (milker_fault::decodeRecord(img, prev) && prev.count < 255) {
+      count = (uint8_t)(prev.count + 1);
+    }
+    faultRam.rec.count = count;
+    milker_fault::encodeRecord(faultRam.rec, img);
+    for (uint16_t i = 0; i < milker_fault::RECORD_SIZE; i++) {
+      EEPROM.update((int)(milker_fault::EEPROM_OFFSET + i), img[i]);
+    }
+  }
+  faultRam.magic = 0;  // persisted (or nowhere to persist); spent
+}
+
+static void printFaultRecord() {
+  Serial.print("FAULT CAPTURE vector=");
+  uint32_t vtor = *(volatile uint32_t *)0xE000ED08;
+  uint32_t installed = vtor ? ((uint32_t *)vtor)[3] : 0;
+  Serial.print(installed == (uint32_t)&milkerHardFaultHandler
+                   ? "milker"
+                   : "core");
+  Serial.print(" boots=");
+  Serial.print((unsigned long)faultRam.bootCount);
+  if (!faultPersistenceAvailable()) {
+    Serial.println(" eeprom=unavailable");
+    return;
+  }
+  uint8_t img[milker_fault::RECORD_SIZE];
+  for (uint16_t i = 0; i < milker_fault::RECORD_SIZE; i++) {
+    img[i] = EEPROM.read((int)(milker_fault::EEPROM_OFFSET + i));
+  }
+  milker_fault::FaultRecord rec;
+  if (!milker_fault::decodeRecord(img, rec)) {
+    Serial.println(" record=none");
+    return;
+  }
+  Serial.print(" count=");
+  Serial.print((unsigned)rec.count);
+  Serial.print(" build=");
+  Serial.print((unsigned long)rec.build);
+  Serial.print(" CFSR=0x");
+  Serial.print(rec.cfsr, HEX);
+  Serial.print(" HFSR=0x");
+  Serial.print(rec.hfsr, HEX);
+  Serial.print(" BFAR=0x");
+  Serial.print(rec.bfar, HEX);
+  Serial.print(" PC=0x");
+  Serial.print(rec.stackedPc, HEX);
+  Serial.print(" LR=0x");
+  Serial.println(rec.stackedLr, HEX);
+}
+
+static void clearFaultRecord() {
+  if (!faultPersistenceAvailable()) {
+    Serial.println("FAULT record=unavailable");
+    return;
+  }
+  for (uint16_t i = 0; i < milker_fault::RECORD_SIZE; i++) {
+    EEPROM.update((int)(milker_fault::EEPROM_OFFSET + i), 0);
+  }
+  Serial.println("FAULT RECORD CLEARED");
 }
 
 // ---------------------------------------------------------------------------
@@ -945,6 +1091,9 @@ static void printBenchHelp() {
   Serial.println("  pair        open the 180 s pairing window (a new host may bond)");
   Serial.println("  pair clear  wipe all bonds; next boot reopens the first-run window");
   Serial.println("  reboot      safe the machine and reset (spec 006; reopens the first-run window while no bonds exist)");
+  Serial.println("  faulttest   bench-only: plant a synthetic fault capture and reset (build 9 plumbing proof)");
+  Serial.println("  fault       print the last fault capture (works outside bench mode too)");
+  Serial.println("  fault clear wipe the stored fault capture (outside bench mode too)");
   Serial.println("  s     print status now");
   Serial.println("  i     print firmware identity (read-only)");
   Serial.println("  x     release if trapped, else stop; exit bench mode");
@@ -953,6 +1102,8 @@ static void printBenchHelp() {
 static void handleBenchLine(const char *line) {
   if (!benchMode) {
     if (strcmp(line, "i") == 0) { printIdentity(); return; }
+    if (strcmp(line, "fault") == 0) { printFaultRecord(); return; }
+    if (strcmp(line, "fault clear") == 0) { clearFaultRecord(); return; }
     if (strcmp(line, "test") == 0) {
       benchMode = true;
       fanOverride = -1;
@@ -1012,6 +1163,25 @@ static void handleBenchLine(const char *line) {
     Serial.println("REBOOTING - outputs safed first, then reset.");
     armReboot(millis());
     return;
+  }
+  if (strcmp(line, "faulttest") == 0) {
+    // Bench-only plumbing proof for the fault capture (build 9):
+    // plant a synthetic record in the RAM slot exactly as the
+    // handler would, then reset; after the boot, `fault` must
+    // show it persisted. Physical presence only (bench mode).
+    forceSafeState(millis());
+    faultRam.rec.cfsr = 0x00008200;
+    faultRam.rec.hfsr = 0x40000000;
+    faultRam.rec.bfar = 0x20000000;
+    faultRam.rec.stackedPc = 0x0000F001;
+    faultRam.rec.stackedLr = 0x0000F005;
+    faultRam.rec.build = MILKER_FW_BUILD;
+    faultRam.rec.count = 0;
+    faultRam.magic = FAULT_RAM_MAGIC;
+    Serial.println("FAULTTEST - synthetic capture planted, resetting.");
+    Serial.flush();
+    NVIC_SystemReset();
+    while (true) {}
   }
   if (line[0] == 'p' && line[1] == ' ' && line[2] >= '0' && line[2] <= '9') {
     // Strict numeric parse (spec 004): digits only to end of line,
@@ -1157,6 +1327,12 @@ void setup() {
       delay(1000);
     }
   }
+
+  // Fault capture (build 9): take over the HardFault vector (the
+  // core's print-and-spin handler was installed during init) and
+  // persist any capture the previous boot left in the RAM slot.
+  installFaultCapture();
+  persistFaultRecord();
 
   // BLE authentication (spec 005): load the bond store, register the
   // storage and display callbacks, and assert the not-pairable state

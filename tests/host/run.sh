@@ -10,6 +10,8 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -o /tmp/test_milker_bond tests/host/tes
 /tmp/test_milker_bond
 g++ -std=c++17 -Wall -Wextra -Werror -O2 -o /tmp/test_milker_reboot tests/host/test_milker_reboot.cpp
 /tmp/test_milker_reboot
+g++ -std=c++17 -Wall -Wextra -Werror -O2 -o /tmp/test_milker_fault tests/host/test_milker_fault.cpp
+/tmp/test_milker_fault
 python3 tests/host/test_release.py
 python3 tests/host/test_consistency.py
 python3 tests/host/test_valve_timestamp.py

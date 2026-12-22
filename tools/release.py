@@ -13,6 +13,13 @@ production private key outside the repo and points --signing-key (or
 MILKER_OTA_SIGNING_KEY) at it; signing itself is `openssl dgst -sha256`.
 Only the 64-byte public key (X||Y hex) may enter a build.
 
+Artifact retention (build 9): the compiled .elf and .map are copied
+into the release directory beside the catalog artifact, named after
+it (milker-uno-<version>+<build>.elf/.map), and kept permanently.
+The build 8 production ELF was lost when the compile temp directory
+was cleaned up, which made the build 8 connection fault impossible
+to symbolicate; that must never happen again.
+
 Catalog contract (shared with EdgeLab, do not change unilaterally):
   {"schema":1,"device":"milker-uno","releases":[{"version":"1.1.0",
    "build":1,"buildId":"........","targetId":591466498,
@@ -215,6 +222,31 @@ def build(args, out_dir):
     if len(bins) != 1: die(f"expected exactly one raw .bin in output, got {[b.name for b in bins]}")
     return bins[0]
 
+def retain_build_artifacts(build_dir, out_dir, version, build, kinds=("elf", "map")):
+    """Copy compiled outputs out of the (temporary) build directory
+    into the release directory, named after the catalog artifact.
+    The ELF and map are retained permanently with the catalog so a
+    future fault can be symbolicated (build 9; the build 8 ELF was
+    lost to temp-dir cleanup). Never clobbers: a release's files
+    are immutable once written."""
+    stem = f"milker-uno-{version}+{build}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = {}
+    for ext in kinds:
+        srcs = sorted(build_dir.glob(f"*.{ext}"))
+        if ext == "bin":
+            srcs = [s for s in srcs if "bootloader" not in s.name]
+        if len(srcs) != 1:
+            die(f"expected exactly one .{ext} in build output, got {[s.name for s in srcs]}")
+        dest = out_dir / f"{stem}.{ext}"
+        if dest.exists() or dest.is_symlink():
+            die(f"{dest.name} already exists; not clobbering")
+        with dest.open("xb") as f: f.write(srcs[0].read_bytes())
+        written[ext] = dest
+        verb = "built" if ext == "bin" else "retained"
+        print(f"{verb} {dest} {dest.stat().st_size} bytes")
+    return written
+
 def package(args, bin_path, out_dir):
     v = parse_version(args.version); bid = check_build_id(args.build_id)
     img = Path(bin_path).read_bytes()
@@ -351,15 +383,14 @@ def main():
     out = Path(args.out)
     if args.cmd == "package": package(args, args.bin, out); return 0
     with tempfile.TemporaryDirectory() as td:
-        bin_path = build(args, Path(td) / "build")
+        build_dir = Path(td) / "build"
+        bin_path = build(args, build_dir)
         if args.cmd == "build":
-            out.mkdir(parents=True, exist_ok=True)
-            dest = out / f"milker-uno-{args.version}+{args.build}.bin"
-            if dest.exists() or dest.is_symlink(): die(f"{dest.name} already exists; not clobbering")
-            with dest.open("xb") as f: f.write(bin_path.read_bytes())
-            print(f"built {dest} {dest.stat().st_size} bytes")
+            retain_build_artifacts(build_dir, out, args.version, args.build,
+                                   kinds=("bin", "elf", "map"))
         else:
             package(args, bin_path, out)
+            retain_build_artifacts(build_dir, out, args.version, args.build)
     return 0
 
 if __name__ == "__main__":
