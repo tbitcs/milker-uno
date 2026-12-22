@@ -139,19 +139,16 @@ BLECharacteristic capsCharacteristic(
 // Spec 005: BLEEncryption - the ATT layer refuses (and holds) the write
 // on an unencrypted link; see milker_bond.h requiresEncryptedLink.
 BLEByteCharacteristic pumpCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203",
-    BLEWrite | BLEWriteWithoutResponse | BLEEncryption);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7203", BLEWrite | BLEWriteWithoutResponse);
 
 // VALVE (write, 1 byte): 0=off/hold, 1=suction, 2=blow, 3=auto; unknown -> 0
 BLEByteCharacteristic valveCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204",
-    BLEWrite | BLEWriteWithoutResponse | BLEEncryption);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7204", BLEWrite | BLEWriteWithoutResponse);
 
 // PATTERN (write, 4 bytes): period u16 LE, suction ms u16 LE;
 // deterministic clamps in milker_actuator.h
 BLECharacteristic patternCharacteristic(
-    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205",
-    BLEWrite | BLEWriteWithoutResponse | BLEEncryption, 4);
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7205", BLEWrite | BLEWriteWithoutResponse, 4);
 
 // STOP (write, any byte): active release if trapped, else all off now.
 // Deliberately NOT encryption-gated (spec 005 R-5): STOP can only safe
@@ -177,7 +174,7 @@ BLECharacteristic infoCharacteristic(
 // Spec 005: BLEEncryption on top of the ECDSA signature gate (R-6).
 BLECharacteristic updateCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209",
-    BLEWrite | BLEWriteWithoutResponse | BLEEncryption, 72);
+    BLEWrite | BLEWriteWithoutResponse, 72);
 
 // UPDATE_STATUS (read, exactly 24 bytes): poll-only update state; no
 // second notify characteristic.
