@@ -23,7 +23,7 @@
 - [x] T008 Signed build 8 on tower-compute (owner key, pinned
       driver), catalog verify, size/RAM/build-number readback.
       Build 7 superseded, never pushed (recorded).
-- [ ] T009 EdgeLab client branch: bridge reboot operation +
+- [x] T009 EdgeLab client branch: bridge reboot operation +
       typed-error coverage + fake + tests. Not deployed until
       the flash pass.
 - [ ] T010 Flash build 8 OTA and run TC-AUTH-08 +
