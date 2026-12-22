@@ -49,6 +49,17 @@
  * Pairing is accepted only inside a pairing window (first-run boot
  * window while no bonds exist, otherwise the bench "pair" command).
  * Policy lives in milker_bond.h; this sketch owns the radio glue.
+ *
+ * REBOOT (spec 006): a standalone reset on command (720b), outside
+ * OTA. Its gate is dynamic (owner ruling 2026-12-22): open while the
+ * bond table is empty, a bonded encrypted link required once any
+ * bond exists, so ATT permissions cannot express it and the
+ * characteristic carries none; the pure policy in milker_reboot.h
+ * gates it in the command path. An accepted reboot safes the
+ * machine (forceSafeState) and resets once idle or after a 3 s
+ * grace. With an empty bond table the boot reopens the first-run
+ * pairing window: the command is the remote recovery for a missed
+ * window. It never feeds the dead-man and mutates no state.
  */
 
 #include <ArduinoBLE.h>
@@ -58,6 +69,7 @@
 #include "milker_bond.h"
 #include "milker_identity.h"
 #include "milker_ota.h"
+#include "milker_reboot.h"
 
 #if MILKER_OTA_BRIDGE_FS_VERIFIED
 // Stock-core bridge adapters, compiled only behind the hardware-proof
@@ -183,6 +195,17 @@ BLECharacteristic updateCharacteristic(
 // second notify characteristic.
 BLECharacteristic updateStatusCharacteristic(
     "9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a", BLERead, 24, true);
+
+// REBOOT (write, 1 byte, any value): standalone reset on command
+// (spec 006). Deliberately NO BLEEncryption permission: the gate is
+// dynamic (open while the bond table is empty, encrypted link
+// required once a bond exists) and ATT permissions are static, so
+// milker_reboot::rebootCommandPermitted gates the write in the
+// command path instead. A refused write is dropped silently (the
+// protocol's no-NAK rule). See specs/006-reboot-command/spec.md.
+BLEByteCharacteristic rebootCharacteristic(
+    "9e731000-4b1e-4f6a-b3c2-1a5d8e0f720b",
+    BLEWrite | BLEWriteWithoutResponse);
 
 // ---------------------------------------------------------------------------
 // State
@@ -686,6 +709,41 @@ static void servicePairing(uint32_t now) {
 }
 
 // ---------------------------------------------------------------------------
+// REBOOT command (spec 006) — an accepted request (BLE write that
+// passes the gate, or the bench twin) safes the machine through
+// forceSafeState and arms the sequencer; the reset fires from
+// loop() once the machine is idle or the grace bound elapses.
+// The sequence, once armed, is committed: a disconnect does not
+// cancel it (disconnect safes the machine anyway).
+// ---------------------------------------------------------------------------
+
+static milker_reboot::RebootSequencer rebootSeq;
+
+static void armReboot(uint32_t now) {
+  forceSafeState(now);  // active release if trapped, else all off
+  rebootSeq.arm(now);
+}
+
+static void serviceReboot(uint32_t now) {
+  if (rebootBleRequested) {
+    rebootBleRequested = false;
+    // An OTA session owns resets while it runs (APPLY resets
+    // itself), and the dynamic gate decides the rest. A dropped
+    // request is silent by design (no-NAK rule).
+    if (!otaEngine.inhibited() &&
+        milker_reboot::rebootCommandPermitted(bondStore.count(),
+                                              BLE.paired())) {
+      armReboot(now);
+    }
+  }
+  if (rebootSeq.armed() &&
+      rebootSeq.shouldReset(now, actuator.active())) {
+    NVIC_SystemReset();  // never returns; boot is outputs off
+    while (true) {}
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Command application — the single internal command path. The BLE write
 // callbacks and the serial bench test both land here, so clamping and
 // dead-man feeding can never diverge between hosts. These functions only
@@ -734,6 +792,15 @@ static void onPatternWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
 
 static void onStopWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
   applyStopCommand();
+}
+
+// REBOOT write callback (spec 006): record the request and nothing
+// else. No dead-man feed (a reboot write must never keep outputs
+// alive), no policy or reset work in callback context; loop()
+// services it through serviceReboot.
+static bool rebootBleRequested = false;
+static void onRebootWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
+  rebootBleRequested = true;
 }
 
 // UPDATE write callback: copy into the bounded queue and return. No
@@ -876,6 +943,7 @@ static void printBenchHelp() {
   Serial.println("  f 0   fan off       f 1   fan on (override until exit)");
   Serial.println("  pair        open the 180 s pairing window (a new host may bond)");
   Serial.println("  pair clear  wipe all bonds; next boot reopens the first-run window");
+  Serial.println("  reboot      safe the machine and reset (spec 006; reopens the first-run window while no bonds exist)");
   Serial.println("  s     print status now");
   Serial.println("  i     print firmware identity (read-only)");
   Serial.println("  x     release if trapped, else stop; exit bench mode");
@@ -930,6 +998,18 @@ static void handleBenchLine(const char *line) {
     bondStore.clear();
     persistBondStore();
     Serial.println("BONDS CLEARED - the next boot opens the first-run pairing window.");
+    return;
+  }
+  if (strcmp(line, "reboot") == 0) {
+    // Bench twin of the BLE REBOOT command (spec 006 R-6): bench
+    // mode is physical presence, so no gate applies; an OTA
+    // session still owns resets while it runs.
+    if (otaEngine.inhibited()) {
+      Serial.println("update in progress - reboot refused");
+      return;
+    }
+    Serial.println("REBOOTING - outputs safed first, then reset.");
+    armReboot(millis());
     return;
   }
   if (line[0] == 'p' && line[1] == ' ' && line[2] >= '0' && line[2] <= '9') {
@@ -1106,6 +1186,7 @@ void setup() {
   strokerService.addCharacteristic(infoCharacteristic);
   strokerService.addCharacteristic(updateCharacteristic);
   strokerService.addCharacteristic(updateStatusCharacteristic);
+  strokerService.addCharacteristic(rebootCharacteristic);
   BLE.addService(strokerService);
 
   // CAPS limits handshake: fixed for the life of the firmware build.
@@ -1131,6 +1212,7 @@ void setup() {
   patternCharacteristic.setEventHandler(BLEWritten, onPatternWritten);
   stopCharacteristic.setEventHandler(BLEWritten, onStopWritten);
   updateCharacteristic.setEventHandler(BLEWritten, onUpdateWritten);
+  rebootCharacteristic.setEventHandler(BLEWritten, onRebootWritten);
   BLE.setEventHandler(BLEDisconnected, onDisconnected);
 
   actuator.feed(millis());
@@ -1156,6 +1238,7 @@ void loop() {
   bool connected = BLE.connected();
   now = millis();  // one sample after the library calls (spec 004)
   servicePairing(now);  // pairing window -> setPairable, on change only
+  serviceReboot(now);   // spec 006: gate + safe + sequencer-driven reset
 
   // --- Actuator: release > lockouts/limits > host commands ----------------
   // Bench mode governs the dead-man window (30 s) whenever it is active;

@@ -46,6 +46,13 @@ enum CharId : uint8_t {
   CHAR_INFO,
   CHAR_UPDATE,
   CHAR_UPDATE_STATUS,
+  // Spec 006: REBOOT is deliberately NOT in the statically gated
+  // set. Its rule is dynamic (open while the bond table is
+  // empty, encrypted link required once a bond exists) and ATT
+  // permissions are static, so the characteristic is declared
+  // without BLEEncryption and the gate lives in the command
+  // path as milker_reboot::rebootCommandPermitted.
+  CHAR_REBOOT,
   CHAR_COUNT
 };
 

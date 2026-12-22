@@ -63,6 +63,7 @@ multi-byte integers are **little-endian**.
 | INFO | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7208` | Read | 32 bytes (§10) |
 | UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write, encrypted link required | max 72 bytes (§10) |
 | UPDATE_STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a` | Read | 24 bytes (§10) |
+| REBOOT | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720b` | Write, gated by bond state (§4) | 1 byte (value ignored) |
 
 A note on write flavor: the four command characteristics declare
 both the GATT **write** and **write-without-response** properties,
@@ -120,6 +121,29 @@ Host commands during a release are ignored, STOP never cancels it,
 and the release is exempt from pump/blow limits. STOP acknowledges a
 latched running-open fault. Manual blow and the timed product release
 were proven on the reference unit 2026-12-15.
+
+### REBOOT — any byte (build 8+, spec 006)
+
+A standalone reset on command, outside OTA. The device safes the
+machine first (an active release if vacuum may be trapped, else all
+off immediately, exactly the STOP paths above) and resets once the
+machine is idle, within 3 s at the latest; the boot that follows is
+an ordinary boot (outputs off, no boot blow). A REBOOT write is
+never a dead-man feed and changes no persistent state.
+
+The gate is dynamic, because it depends on the bond table: while
+the device holds **no bonds**, REBOOT is open on any connected
+link — that state is the enrollment state, and the boot after the
+reset reopens the 180 s first-run pairing window, which is the
+command's purpose (remote recovery of a missed first pairing
+window). Once **any bond exists**, REBOOT requires the encrypted
+link, like the actuation writes — except that the enforcement is a
+firmware policy check, not the ATT permission, so a refused write
+is answered normally and simply does nothing (no-NAK, below): the
+device does not reset. A client that needs certainty watches
+STATUS uptime drop or INFO re-read across the expected reset. A
+REBOOT write during an update session is dropped; the update path
+owns resets while it runs (and APPLY resets the device itself).
 
 No command is ever NAK'd. There is no error characteristic and no
 return value on PUMP, VALVE, PATTERN, or STOP: out-of-range values

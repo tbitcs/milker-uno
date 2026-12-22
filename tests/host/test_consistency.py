@@ -7,7 +7,7 @@ hdr = (R/"firmware/milker_uno_r4/milker_ota.h").read_text()
 fails = []
 def chk(name, cond):
     if not cond: fails.append(name)
-for suffix in ("7201","7202","7203","7204","7205","7206","7207","7208","7209","720a"):
+for suffix in ("7201","7202","7203","7204","7205","7206","7207","7208","7209","720a","720b"):
     chk(f"uuid {suffix}", f"9e731000-4b1e-4f6a-b3c2-1a5d8e0f{suffix}" in ino)
 chk("caps 7", '7202", BLERead, 7)' in ino)
 chk("status 14", '7207", BLENotify, 14)' in ino)
@@ -81,5 +81,23 @@ chk("spec005 bond header", "requiresEncryptedLink" in bond
 chk("spec005 docs", "encrypted link" in (R/"docs/BLE-INTEGRATION.md").read_text()
     and "build 7" in (R/"SECURITY.md").read_text()
     and "Authentication (spec 005, build 7+)" in (R/"firmware/README.md").read_text())
+rbt=(R/"firmware/milker_uno_r4/milker_reboot.h").read_text()
+chk("spec006 reboot open", '720b",\n    BLEWrite | BLEWriteWithoutResponse);' in ino
+    and "Deliberately NO BLEEncryption permission" in ino)
+_cb=ino[ino.index("static void onRebootWritten"):ino.index("static void onUpdateWritten")]
+chk("spec006 callback records only", "rebootBleRequested = true;" in _cb
+    and "feed(" not in _cb and "actuator." not in _cb and "NVIC" not in _cb)
+chk("spec006 service", "serviceReboot(now);" in ino
+    and "milker_reboot::rebootCommandPermitted(bondStore.count()," in ino
+    and "BLE.paired()" in ino and "otaEngine.inhibited()" in ino
+    and "forceSafeState(now);  // active release if trapped, else all off" in ino
+    and 'strcmp(line, "reboot") == 0' in ino)
+chk("spec006 header", "rebootCommandPermitted" in rbt
+    and "REBOOT_GRACE_MS = 3000" in rbt and "class RebootSequencer" in rbt
+    and (R/"tests/host/test_milker_reboot.cpp").exists()
+    and (R/"specs/006-reboot-command/spec.md").exists())
+chk("spec006 docs", "REBOOT" in (R/"docs/BLE-INTEGRATION.md").read_text()
+    and "720b" in (R/"firmware/README.md").read_text()
+    and "build 8" in (R/"SECURITY.md").read_text())
 print(f"{'FAIL '+', '.join(fails) if fails else 'consistency OK'}")
 sys.exit(1 if fails else 0)

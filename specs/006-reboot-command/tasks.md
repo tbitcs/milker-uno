@@ -1,0 +1,32 @@
+# Spec 006 tasks: REBOOT command
+
+- [x] T001 Design recorded in spec.md (dedicated 720b
+      characteristic; dynamic gate in the command path, ruled
+      by the owner 2026-12-22 13:11 EST; OTA-path safe-state
+      then reset; UPDATE-opcode and STOP-overload placements
+      rejected with reasons).
+- [x] T002 milker_reboot.h: gating policy + reset sequencer
+      (pure); CHAR_REBOOT in the milker_bond.h matrix as not
+      statically gated.
+- [x] T003 tests/host/test_milker_reboot.cpp: TC-REBOOT-01..05
+      host legs; run.sh wiring.
+- [x] T004 Sketch: REBOOT characteristic + request-only
+      callback, loop() service (OTA-inhibit drop, pure gate,
+      forceSafeState, sequencer-driven NVIC_SystemReset),
+      bench `reboot`.
+- [x] T005 tests/host/test_consistency.py: TC-REBOOT-06 static
+      checks; full host suite green.
+- [x] T006 Docs: BLE-INTEGRATION, firmware README, SECURITY,
+      CHANGELOG (build 8 entry).
+- [ ] T007 Compiles on the pinned toolchain: default and
+      OTA-gate configurations.
+- [ ] T008 Signed build 8 on tower-compute (owner key, pinned
+      driver), catalog verify, size/RAM/build-number readback.
+      Build 7 superseded, never pushed (recorded).
+- [ ] T009 EdgeLab client branch: bridge reboot operation +
+      typed-error coverage + fake + tests. Not deployed until
+      the flash pass.
+- [ ] T010 Flash build 8 OTA and run TC-AUTH-08 +
+      TC-REBOOT-09 on air (owner-approved bench operation
+      2026-12-22); records in both repos; spec 005 T012 closed
+      by the same evidence.

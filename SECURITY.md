@@ -19,6 +19,16 @@ Known posture, stated plainly:
   and the dead-man remain the safety layer. **Builds before build 7
   are unauthenticated**: anyone in radio range can command them.
   Power off when not in use.
+- **REBOOT (build 8, spec 006) follows the bond state.** The
+  standalone reset command is open on any connected link while the
+  device holds no bonds (the enrollment state; the boot after it
+  reopens the first-run pairing window, which is its recovery
+  purpose) and requires the encrypted link once any bond exists.
+  Its worst case is a reset, which fails safe: the machine safes
+  itself first and every boot is outputs off. It is enforced by a
+  firmware policy check, not the ATT permission, because the rule
+  is state-dependent; the actuation writes above keep the stronger
+  ATT enforcement.
 - **OTA is signed and off by default.** Default builds have no public
   key and a closed gate, and refuse update sessions. Enabled builds
   verify an ECDSA P-256 manifest signature before image data, require

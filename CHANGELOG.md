@@ -2,7 +2,26 @@
 
 Dates are when things were proven, not when they were hoped for.
 
-## 1.1.0, build 7 (built 2026-12-22, NOT flashed)
+## 1.1.0, build 8 (built 2026-12-22; flash record in specs/006-reboot-command/)
+
+- REBOOT command (spec 006): a standalone reset on command
+  (characteristic 720b), outside OTA. The machine safes itself
+  first (active release if trapped, else all off) and resets once
+  idle, within 3 s. Gating follows the bond state (owner ruling
+  2026-12-22): open on any connected link while no bonds exist,
+  so the boot after it reopens the first-run pairing window (the
+  remote recovery for a missed window); an encrypted link is
+  required once any bond exists. Never a dead-man feed, mutates
+  no persistent state, dropped during an update session. Bench
+  serial twin: `reboot`.
+- Carries build 7's content unchanged otherwise (spec 005 BLE
+  authentication + spec 004 robustness set). Protocol stays v2;
+  CAPS/STATUS/INFO bytes unchanged.
+- Build 7 was built and signed but never flashed; build 8
+  supersedes it and is the image the owner-approved OTA flash
+  carries.
+
+## 1.1.0, build 7 (built 2026-12-22, NOT flashed; superseded by build 8)
 
 - BLE authentication (spec 005): PUMP/VALVE/PATTERN/UPDATE require
   an encrypted link (LE Secure Connections bonding, up to 4 bonds

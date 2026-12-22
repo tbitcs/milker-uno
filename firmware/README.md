@@ -123,6 +123,7 @@ One custom service; all multi-byte integers are little-endian.
 | INFO | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7208` | Read |
 | UPDATE | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f7209` | Write (with or without response), encrypted link required |
 | UPDATE_STATUS | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720a` | Read |
+| REBOOT | `9e731000-4b1e-4f6a-b3c2-1a5d8e0f720b` | Write (with or without response), gated by bond state (spec 006) |
 
 ### Authentication (spec 005, build 7+)
 
@@ -139,6 +140,18 @@ send — and CAPS, INFO, STATUS, and UPDATE_STATUS stay readable on
 any connected link. Full client contract:
 [../docs/BLE-INTEGRATION.md](../docs/BLE-INTEGRATION.md) §1 and §8;
 design and residual risks: specs/005-ble-authentication/spec.md.
+
+### REBOOT (spec 006, build 8+)
+
+A standalone reset on command (720b): the machine safes itself
+first (active release if trapped, else all off) and resets once
+idle, within 3 s. The gate follows the bond state: open on any
+connected link while no bonds exist (the boot then reopens the
+first-run pairing window — the remote recovery for a missed
+window), encrypted link required once any bond exists, enforced
+by a firmware policy check because the rule is state-dependent.
+It is never a dead-man feed and mutates no persistent state.
+Design: specs/006-reboot-command/spec.md.
 
 ### CAPS — read, 7 bytes (limits handshake)
 
