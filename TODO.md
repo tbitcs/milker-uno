@@ -6,6 +6,12 @@ comfort. Nothing below is implemented until it says proven.
 - **BLE authentication**: none today (SECURITY.md). Any client in range
   can command a powered device. A design must not break the dead-man
   or make STOP harder to send.
+- **Buttplug/Intiface protocol adoption**: assessed 2026-12-22
+  (docs/intiface-buttplug-assessment-2026-12-22.md). No existing
+  protocol matches the device; not planned. If Intiface presence is
+  ever wanted, the documented order is the `raw` user-config hosting
+  route first (no firmware change), a native Rust protocol second,
+  vendor impersonation never.
 
 ## Leave unimplemented
 

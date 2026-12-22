@@ -22,3 +22,8 @@ instructions: [wiring-and-measurements.md](wiring-and-measurements.md)
 (superseded gate-drive design), and `../specs/` (001 baseline, 002
 identity and OTA, 003 active suction/blow). Where history and current
 documents disagree, current documents and then the code win.
+
+Assessments: [intiface-buttplug-assessment-2026-12-22.md](intiface-buttplug-assessment-2026-12-22.md)
+— why this device does not adopt a Buttplug/Intiface protocol, what
+the `raw` hosting route would and would not buy, and why the native
+BLE protocol above stays the interface.
