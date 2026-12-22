@@ -26,6 +26,15 @@ one USB seed before self-reset OTA. Open and deferred items are in
 
 ## Unreleased
 
+- Buttplug/Intiface assessment (docs/intiface-buttplug-assessment-2026-12-22.md):
+  no existing protocol matches this device; no adoption, no firmware
+  change. The same pass completed the API documentation in
+  docs/BLE-INTEGRATION.md against the firmware source: lockout and
+  running-open command semantics, the no-NAK rule, the PATTERN
+  short-write rule, the post-release dead-man restart, and full byte
+  maps for INFO, UPDATE_STATUS, every UPDATE command, and the signed
+  manifest, with the update error behaviour split into recoverable
+  and terminal classes. Documentation only.
 - Manual dump/relief valve documented as a required safety item:
   parts-list entry with buying specs in BUILD-GUIDE §2, a fitting
   section with leak check and dead-machine function test in §4, and

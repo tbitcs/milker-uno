@@ -90,7 +90,10 @@ Auto starts on suction, alternates suction/blow, never off. Defaults
 suction; an identical PATTERN (compared after clamping) and an
 identical VALVE auto write are idempotent: they feed the dead-man and
 never restart the phase (spec 004). Entering auto from another mode
-still starts on suction.
+still starts on suction. A PATTERN write shorter than 4 bytes is
+ignored entirely: it changes nothing and does **not** feed the
+dead-man. PATTERN is the only length-checked command — PUMP, VALVE,
+and STOP are byte characteristics and always carry exactly 1 byte.
 
 ### STOP — any byte
 If vacuum may be trapped, a nonblocking 2 s yellow blow with the pump
@@ -99,6 +102,14 @@ Host commands during a release are ignored, STOP never cancels it,
 and the release is exempt from pump/blow limits. STOP acknowledges a
 latched running-open fault. Manual blow and the timed product release
 were proven on the reference unit 2026-12-15.
+
+No command is ever NAK'd. There is no error characteristic and no
+return value on PUMP, VALVE, PATTERN, or STOP: out-of-range values
+are clamped or mapped (§4), commands that arrive at the wrong moment
+(during a release, during a lockout, during an update session) are
+dropped or deferred per §§5–6 and §10, and STATUS is the only
+feedback. A client that needs to know whether a command landed reads
+STATUS; it never assumes.
 
 ## 5. Interlocks
 
@@ -119,6 +130,23 @@ starts when the release ends. Boot/reset is outputs off with no boot
 blow; power-loss trapped vacuum and manual dump/relief are residual
 hardware items.
 
+### Commands during a lockout or latch
+
+A lockout is not a refusal: commands are still accepted and still
+feed the dead-man, but the locked output is suppressed until the
+lockout expires. Nothing queues up for later; when the lockout ends,
+whatever is commanded *then* is what runs.
+
+- **Pump lockout (0x02):** the actual pump is forced to 0 no matter
+  what PUMP says. Valve commands are unaffected.
+- **Suction lockout (0x04):** a suction request (VALVE 1, or the
+  suction phase of auto) drives no coil. Blow is unaffected. STATUS
+  byte 1 keeps reporting the commanded mode; byte 10 (actual coil)
+  is the truth, and it reads 0.
+- **Running-open latch (0x01, sensor builds only):** pump forced to
+  0 and both coils off, and it stays that way until a STOP write
+  acknowledges the latch. No other command clears it.
+
 ## 6. The dead-man contract
 
 Write PUMP, VALVE, PATTERN, or STOP inside the CAPS window (750 ms)
@@ -126,6 +154,11 @@ while anything is active **or vacuum may be trapped** — trapped hold
 counts. EdgeLab refreshes every 250 ms by re-writing PUMP duty only.
 Expiry and BLE disconnect run the active release if trapped, else all off. Commands during a
 release are ignored and do not feed the dead-man; wait for STATUS.
+When a release finishes, the dead-man restarts from the end of the
+release with a fresh full window — you do not inherit whatever was
+left of the old one. The dead-man is armed from boot, but expiry
+only ever acts on an active or trapped machine, so an idle device
+sitting unrefreshed is normal, not a fault.
 
 ## 7. STATUS — telemetry (notify, 14 bytes)
 
@@ -158,6 +191,9 @@ On change and at least every 500 ms while connected.
 - [ ] Refresh running while active **or possibly trapped** (0x10)
 - [ ] Release (0x08) surfaced; no commands expected to land during it
 - [ ] Lockouts 0x02/0x04 and running-open 0x01 surfaced, not swallowed
+- [ ] Lockouts treated as suppression, not refusal: commands keep
+      feeding the dead-man while the locked output stays off, and
+      nothing is queued for when the lockout expires
 - [ ] Actual coil read from STATUS byte 10, mode from byte 1
 - [ ] Vacuum shown only when CAPS 0x04 is set
 - [ ] STOP on error paths; confirm outcomes from STATUS
@@ -183,27 +219,102 @@ the bridge-filesystem hardware-proof gate closed, INFO capability bit
 the presence of these characteristics as a working updater until the
 a signing key is configured and the gate enabled in a reviewed build.
 
-- **INFO** (read, 32 bytes): schema 1, capability bits (0x01 staged
-  update implemented, 0x02 signature required, 0x04 configured/apply
-  enabled, 0x08 USB recovery documented), semver, monotonic build,
-  target `0x23411002` (591466498), 8-byte build ID, actuator protocol 2,
-  max chunk payload 64, update protocol 1, reserved zeros.
-- **UPDATE_STATUS** (read, 24 bytes, poll only): schema, state
-  (0 idle, 1 receiving-manifest, 2 receiving-image, 3 verifying,
-  4 ready, 5 applying, 6 failed; 7 reserved, never emitted), error
-  (0 none, 1 malformed, 2 too-large, 3 active-output, 4 unconfigured,
-  5 bad-signature, 6 downgrade-or-same, 7 bad-target, 8 bad-offset,
-  9 storage, 10 hash, 11 size, 12 timeout, 13 disconnected,
-  14 internal, 15 bad-state), flags (0x01 inhibited, 0x02 configured,
-  0x04 verified), next image offset, total size, target build, manifest
-  bytes received.
-- **UPDATE** (write, max 72 bytes, payloads at most 64): BEGIN_MANIFEST
-  (144-byte package CRC32), MANIFEST_DATA, COMMIT_MANIFEST, IMAGE_DATA,
-  FINISH, APPLY (matching build), ABORT, CLEAR. The package is an
-  80-byte manifest plus a 64-byte raw ECDSA P-256 signature over its
-  SHA-256; the signature is verified before any image data, builds must
-  strictly increase, offsets are sequential, and FINISH checks size and
-  the signed image SHA-256.
+- **INFO** (read, exactly 32 bytes):
+
+  | Bytes | Field |
+  | ----- | ----- |
+  | 0 | Schema, 1 |
+  | 1 | Capability bits: 0x01 staged update implemented, 0x02 signature required, 0x04 configured/apply enabled, 0x08 USB recovery documented |
+  | 2–4 | Firmware version: major, minor, patch |
+  | 5 | Reserved 0 |
+  | 6–9 | Monotonic build, uint32 LE |
+  | 10–13 | Target ID, uint32 LE: `0x23411002` (591466498) |
+  | 14–21 | Build ID, 8 bytes (ASCII hex if supplied at build time, else all zero) |
+  | 22–23 | Actuator protocol, uint16 LE: 2 |
+  | 24–25 | Max chunk payload, uint16 LE: 64 |
+  | 26–27 | Update protocol, uint16 LE: 1 |
+  | 28–31 | Reserved 0 |
+
+- **UPDATE_STATUS** (read, exactly 24 bytes, poll only — there is no
+  notify; poll it after every UPDATE command):
+
+  | Bytes | Field |
+  | ----- | ----- |
+  | 0 | Schema, 1 |
+  | 1 | State: 0 idle, 1 receiving-manifest, 2 receiving-image, 3 verifying, 4 ready, 5 applying, 6 failed (7 is reserved and never emitted) |
+  | 2 | Error: 0 none, 1 malformed, 2 too-large, 3 active-output, 4 unconfigured, 5 bad-signature, 6 downgrade-or-same, 7 bad-target, 8 bad-offset, 9 storage, 10 hash, 11 size, 12 timeout, 13 disconnected, 14 internal, 15 bad-state |
+  | 3 | Flags: 0x01 outputs inhibited, 0x02 configured, 0x04 staged image verified |
+  | 4–7 | Next expected image offset, uint32 LE |
+  | 8–11 | Total image size, uint32 LE (0 until a manifest commits) |
+  | 12–15 | Target build, uint32 LE (0 until a manifest commits) |
+  | 16–19 | Manifest package bytes received, uint32 LE |
+  | 20–23 | Reserved 0 |
+
+- **UPDATE** (write, max 72 bytes). Byte 0 is the command; the rest
+  is fixed per command:
+
+  | Command | Byte 0 | Remaining bytes | Total |
+  | ------- | ------ | --------------- | ----- |
+  | BEGIN_MANIFEST | 0x01 | Package length uint16 LE (= 144) at 1–2, package CRC32 uint32 LE at 3–6 | 7 |
+  | MANIFEST_DATA | 0x02 | Offset uint16 LE at 1–2, then 1–64 payload bytes | 4–67 |
+  | COMMIT_MANIFEST | 0x03 | — | 1 |
+  | IMAGE_DATA | 0x04 | Offset uint32 LE at 1–4, then 1–64 payload bytes | 6–69 |
+  | FINISH | 0x05 | — | 1 |
+  | APPLY | 0x06 | Target build uint32 LE at 1–4 (must match the committed manifest) | 5 |
+  | ABORT | 0x07 | — | 1 |
+  | CLEAR | 0x08 | — | 1 (only from idle or failed) |
+
+  Payloads are 1–64 bytes, sender's choice: a client on a small
+  negotiated MTU can use small chunks throughout, and nothing in the
+  protocol requires a 72-byte write except a full-size data chunk.
+  Offsets are strictly sequential; a chunk at any other offset is
+  refused with error 8 and the session survives (below).
+
+  The manifest package is exactly 144 bytes: an 80-byte manifest plus
+  a 64-byte raw ECDSA P-256 signature (r||s) over the SHA-256 of the
+  manifest. The manifest itself:
+
+  | Bytes | Field |
+  | ----- | ----- |
+  | 0–3 | Magic `MFM1` |
+  | 4 | Schema, 1 |
+  | 5 | Flags, 0 (nonzero is refused) |
+  | 6–7 | Manifest length, uint16 LE: 80 |
+  | 8–11 | Target ID, uint32 LE: `0x23411002` (591466498) |
+  | 12–14 | Firmware version: major, minor, patch |
+  | 15 | Reserved 0 |
+  | 16–19 | Build, uint32 LE (must be strictly greater than the running build) |
+  | 20–23 | Image size, uint32 LE (1 to 122880) |
+  | 24–27 | Manifest protocol, uint32 LE: 1 |
+  | 28–59 | SHA-256 of the raw image, 32 bytes |
+  | 60–63 | Minimum bridge version: must be 0 in v1 (nonzero is refused as malformed, never silently ignored) |
+  | 64–67 | Created unix time, uint32 LE (informational, not validated) |
+  | 68–75 | Build ID, 8 bytes |
+  | 76–79 | Reserved 0 |
+
+  At COMMIT_MANIFEST the checks run in this order: package CRC32
+  (error 10), manifest structure (error 1), signature (error 5),
+  then semantics — target (7), protocol field (1), size (11 for 0,
+  2 over the ceiling), build strictly increasing (6). The signature
+  is verified before any image data is accepted. FINISH checks the
+  received size and the streaming SHA-256 against the signed hash.
+
+  **Error behaviour.** Two classes. *Recoverable* errors set the
+  error field and keep the session: a chunk at the wrong offset (8),
+  a size error from an early COMMIT or FINISH or an overrunning
+  chunk (11), a malformed write inside a session (1), and a command
+  in the wrong state (15) — fix the step and continue. *Terminal*
+  failures move the state to failed (6) and latch the diagnosis:
+  BEGIN refused as unconfigured (4) or on an active machine (3),
+  CRC/signature/hash failures (10/5/10), a manifest refused at
+  COMMIT (1/7/2/11/6), storage failure (9), inactivity timeout (12:
+  120 s while receiving the manifest, 600 s afterwards), and
+  disconnect mid-session (13). In failed, only BEGIN, ABORT, and
+  CLEAR are acted on — trailing chunks from a host that has not
+  polled yet cannot overwrite the real error. ABORT returns to idle
+  from any state except applying, where it is refused (15) and the
+  apply runs to its reset. Any UPDATE write, even a malformed one,
+  counts as activity against the inactivity timeouts.
 
 Safety: BEGIN is refused when active, releasing, or trapped, or in
 bench mode. The signed manifest protocol field and catalog stay 1;
@@ -211,7 +322,9 @@ only the INFO actuator field and BEGIN conditions changed in v2.
 An accepted session safes the machine and inhibits pump/valve/pattern/
 bench outputs with the fan on until abort, failure, timeout (120 s
 manifest / 600 s image), or disconnect; STOP stays allowed and does not
-clear the inhibit. APPLY is one-way and terminal for the boot: expect
+clear the inhibit. On the wire that means PUMP, VALVE, and PATTERN
+writes during a session still feed the dead-man but are otherwise
+ignored — they neither drive outputs nor end the session. APPLY is one-way and terminal for the boot: expect
 the link to drop, reconnect, and prove the result by re-reading INFO.
 Warn the operator to keep power connected through apply. Product
 release timing and the spec 002 hardware proofs remain open; no
