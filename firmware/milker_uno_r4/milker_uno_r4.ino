@@ -717,6 +717,7 @@ static void servicePairing(uint32_t now) {
 // cancel it (disconnect safes the machine anyway).
 // ---------------------------------------------------------------------------
 
+static bool rebootBleRequested = false;  // set by onRebootWritten
 static milker_reboot::RebootSequencer rebootSeq;
 
 static void armReboot(uint32_t now) {
@@ -797,8 +798,8 @@ static void onStopWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
 // REBOOT write callback (spec 006): record the request and nothing
 // else. No dead-man feed (a reboot write must never keep outputs
 // alive), no policy or reset work in callback context; loop()
-// services it through serviceReboot.
-static bool rebootBleRequested = false;
+// services it through serviceReboot. (The flag itself is declared
+// with the service, above the command-application section.)
 static void onRebootWritten(BLEDevice /*central*/, BLECharacteristic /*ch*/) {
   rebootBleRequested = true;
 }
