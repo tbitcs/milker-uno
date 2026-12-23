@@ -30,3 +30,9 @@
       TC-REBOOT-09 on air (owner-approved bench operation
       2026-12-22); records in both repos; spec 005 T012 closed
       by the same evidence.
+      NOTE 2026-12-22 (BUILD9-GATE-2026-12-22.md): the build 8
+      OTA was superseded by the build 9 bench gate. On build 9,
+      TC-REBOOT-09's empty-table leg PASS (unpaired REBOOT,
+      device returned as build 9); the bonded legs and the
+      build 9 OTA are blocked by the pairing defect recorded
+      there. T010 stays open.

@@ -32,3 +32,10 @@
       position); spec claims updated to the evidence.
 - [ ] T012 OWNER (later, separate decision): flash build 7 and run
       TC-AUTH-08 on-air proof. NOT part of this build.
+      NOTE 2026-12-22 (build 9 gate, specs/006-reboot-command/
+      BUILD9-GATE-2026-12-22.md): build 7 superseded by build 9.
+      TC-AUTH-08 unpaired legs PASS on build 9; the pairing leg
+      FAILED on the pinned ArduinoBLE SMP responder confirm
+      defect (BlueZ: Pairing Failed 0x04), so the paired legs
+      are blocked. T012 stays open pending the pairing fix and
+      the owner's OTA decision.
