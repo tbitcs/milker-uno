@@ -36,3 +36,15 @@
       device returned as build 9); the bonded legs and the
       build 9 OTA are blocked by the pairing defect recorded
       there. T010 stays open.
+      NOTE 2026-12-22 (specs/005-ble-authentication/
+      BUILD10-GATE-2026-12-22.md): the pairing defects are
+      fixed (vendored patches 0001/0002) and build 11 passed
+      the full bench gate on USB: TC-REBOOT-09 empty-table leg
+      PASS (twice, including after a bench pair clear), bonded
+      REBOOT + no-window reconnect PASS (phase D, twice),
+      stranger REBOOT refusal PASS (no reset, link alive);
+      phase G as scripted is not a valid test with BlueZ
+      (the central encrypts bonded links on connect, traced),
+      the stranger legs are the operative refusal proof.
+      T010 stays open: the OTA flash itself remains the
+      owner's separate decision.

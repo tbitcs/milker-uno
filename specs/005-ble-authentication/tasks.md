@@ -71,13 +71,14 @@
       but the persistence leg FAILED: the device stored no bond
       (bonds=0), convicting the second defect fixed in T017.
       No OTA; the board ends back on build 6.
-- [ ] T017 Patch 0002 (LTK stored at pairing completion, not
+- [x] T017 Patch 0002 (LTK stored at pairing completion, not
       only on the peer's Identity Address distribution) and
       build 11 (build 10 content + patches 0001/0002), signed
       and catalogued with ELF/map retained; full bench gate
       re-run on the signed build 11 bytes: pairing, bond
       persisted on the device (bonds=1), every bonded leg
-      (TC-AUTH-08 C/D/G, bridge bonded, TC-REBOOT-09 bonded
-      legs), regressions. Record: BUILD10-GATE-2026-12-22.md
-      (build 11 sections). No OTA; the board ends back on
-      build 6. (In progress.)
+      (TC-AUTH-08 C/D, bridge bonded, TC-REBOOT-09 bonded
+      refusal legs via the stranger variant; phase G as
+      scripted is not a valid test with BlueZ, see the record),
+      regressions. Record: BUILD10-GATE-2026-12-22.md. No OTA;
+      the board ends back on build 6, verified.
