@@ -184,12 +184,72 @@ the ATT layer and a physical-presence pairing window:
   on an unpaired link, bonded reconnect after a device power cycle
   with no window, pairing refused outside a window.
 
+## Amendment 2026-12-22 (build 10): SMP confirm corruption in the pinned stack — vendored patch
+
+Build 9's bench gate (specs/006-reboot-command/
+BUILD9-GATE-2026-12-22.md) failed at the pairing leg: BlueZ
+rejected the device's LE Secure Connections Pairing Confirm on
+every attempt (Pairing Failed, reason 0x04 "Confirm value
+failed"). Root cause, proven byte-exact against two retained
+btmon captures (BUILD10-GATE-2026-12-22.md in this folder):
+
+- The stack's f4 computation itself is spec-correct. Modelled
+  exactly (HCI.cpp input assembly, btct AES-CMAC over the
+  controller LE Encrypt path, output reversal), it reproduces
+  the Bluetooth f4 value (Linux `smp_f4` semantics) for both
+  captured exchanges.
+- The defect is in `HCIClass` command-response handling:
+  `_cmdResponse` was a pointer into the shared receive buffer
+  `_recvBuffer`. `sendCommand()` returns as soon as a `poll()`
+  drain sees the command-complete opcode, but that same drain
+  first processes any further inbound packets into `_recvBuffer`.
+  `leEncrypt()` then copies its ciphertext out of the
+  overwriting packet. The f4 CMAC runs six sequential LE Encrypt
+  round trips over the UNO R4 WiFi modem transport (~190 ms),
+  and the central's concurrent GATT discovery traffic lands in
+  the buffer mid-computation. In capture btmon4 the final AES
+  read was overwritten by an ATT Read By Group Type request
+  (bytes `_recvBuffer[7..16)` = CID + PDU) and the transmitted
+  confirm was that packet's bytes followed by the 7 surviving
+  true bytes; in btmon3 a block-3 read was overwritten by an ATT
+  Read By Type request and the final read's first byte by a
+  Number-of-Completed-Packets event. The stock model with this
+  overwrite reproduces both transmitted (wrong) confirms byte
+  for byte; the uncorrupted computation matches the spec value
+  for both. The same race exposed every `_cmdResponse` consumer
+  (leRand, f5/f6 via the same AES path, LTK replies).
+
+**R-9** The ArduinoBLE library is vendored into this repo at
+`firmware/libraries/ArduinoBLE` (upstream 2.1.1, byte-identical
+except the patch set in its `PATCHES/` folder), and
+`tools/release.py` builds against the vendored copy only
+(arduino-cli `--libraries`), refusing to build unless the
+library version is the pinned one and the patched files match
+their recorded Git blob OIDs. Patch 0001 is the minimal fix for
+the defect above: the command-complete handler snapshots the
+return parameters into a dedicated member buffer at event time
+and points `_cmdResponse` at the snapshot. No other library
+behaviour changes; the f4 formula, key handling, and coordinate
+handling are untouched. A future library upgrade re-bases the
+patch set (and re-runs TC-AUTH-09) rather than silently dropping
+it.
+
+- TC-AUTH-09 (host) The two captured pairing exchanges, fed
+  through (a) the spec f4 computation, (b) the stock model with
+  the `_recvBuffer` overwrite, and (c) the patched model:
+  (a) and (c) produce the spec-correct confirm for both
+  captures, (b) reproduces the transmitted wrong confirm byte
+  for byte for both. The vendored source carries the snapshot
+  and the release.py blob pins match the vendored files.
+  tests/host/test_smp_f4.py
+
 ## Claims
 
 See aee-claims.json: MILKER-AUTH-001 (ATT enforcement),
 MILKER-AUTH-002 (SC pairing + persistent bonds), MILKER-AUTH-003
 (pairing window), MILKER-AUTH-004 (safety contract unchanged),
-MILKER-AUTH-005 (client behaviour).
+MILKER-AUTH-005 (client behaviour), MILKER-AUTH-006 (SMP crypto
+integrity under concurrent link traffic; vendored stack patch).
 
 ## Open risks / not claimed
 

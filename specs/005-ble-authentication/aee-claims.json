@@ -114,6 +114,31 @@
    "status": "draft",
    "text": "EdgeLab client behaviour for the authenticated link: the tower bridge maps insufficient-encryption/authentication GATT failures to the typed error pairing_required and never pairs autonomously (BLE-PAIR-001 explicit-only), the Milker lease pauses and reports on pairing_required without treating it as a link drop or dead-man event and never gates STOP on pairing state, and the app surfaces pairing_required as a distinct link error the owner can act on with the existing explicit pair operation",
    "uncertainty": "insufficient_evidence"
+  },
+  {
+   "boundary": [
+    "MILKER-UNO firmware spec 005 amendment, build 10",
+    "diagnosis proven on host against two retained btmon captures; on-air pairing behaviour is the build 10 bench gate (BUILD10-GATE-2026-12-22.md)"
+   ],
+   "conflicts_with": [],
+   "depends_on": [
+    "MILKER-AUTH-002"
+   ],
+   "evidence": [
+    "tests/host/test_smp_f4.py TC-AUTH-09: spec f4 matches the expected confirm for both captured exchanges; the stock model with the _recvBuffer overwrite reproduces both transmitted wrong confirms byte for byte; the patched model matches spec",
+    "firmware/libraries/ArduinoBLE/PATCHES/0001-hci-cmdresponse-snapshot.patch (2 files, command-complete snapshot only) applied to vendored upstream 2.1.1, round-trip verified against pristine",
+    "tools/release.py check_vendored_ble: version pin + Git blob OID pins for the two patched files, enforced on every build; compile uses --libraries firmware/libraries",
+    "Linux net/bluetooth/smp.c smp_f4/aes_cmac semantics as the independent spec reference for the confirm computation"
+   ],
+   "falsification_tests": [
+    "A pairing attempt on build 10 under concurrent GATT discovery traffic fails with Pairing Failed 0x04, or a host vector in TC-AUTH-09 stops reproducing either captured confirm (spec or stock-clobber), or a build compiles against the sketchbook ArduinoBLE instead of the vendored copy"
+   ],
+   "id": "MILKER-AUTH-006",
+   "kind": "claim",
+   "source_ref": "specs/005-ble-authentication/spec.md#amendment-2026-12-22-build-10-smp-confirm-corruption-in-the-pinned-stack--vendored-patch",
+   "status": "draft",
+   "text": "SMP crypto results in the vendored stack are immune to concurrent link traffic: command-complete return parameters are snapshotted into a dedicated HCIClass buffer at event time, so leEncrypt/leRand results (the f4 confirm, f5/f6 derivations, and every other _cmdResponse consumer) can no longer be overwritten by inbound packets processed in the same poll() drain; the stack's f4 computation itself was verified spec-correct against captured exchanges and is unchanged",
+   "uncertainty": "insufficient_evidence"
   }
  ],
  "schema_version": "1.0"

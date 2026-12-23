@@ -39,3 +39,33 @@
       defect (BlueZ: Pairing Failed 0x04), so the paired legs
       are blocked. T012 stays open pending the pairing fix and
       the owner's OTA decision.
+      NOTE 2026-12-22 (build 10, this folder's
+      BUILD10-GATE-2026-12-22.md): the pairing defect is
+      diagnosed and fixed (T013-T015); build 10's bench gate
+      re-run is recorded there. T012 stays open either way: it
+      names the OTA flash, which remains the owner's separate
+      decision.
+- [x] T013 Diagnose the SMP confirm defect to a convicted step:
+      btmon captures + library source; the f4 formula is
+      spec-correct, the defect is HCIClass::_cmdResponse aliasing
+      _recvBuffer across the sendCommand poll drain (leEncrypt
+      reads the next inbound packet as its ciphertext). Stock
+      model reproduces both captured wrong confirms byte-exact;
+      spec model produces the correct confirm for both.
+- [x] T014 Vendor ArduinoBLE 2.1.1 at firmware/libraries/
+      ArduinoBLE with patch 0001 (command-complete return
+      parameters snapshotted into a dedicated buffer) as an
+      explicit diff against pristine; release.py builds against
+      the vendored copy and enforces the pin (version + Git blob
+      OIDs of the patched files) on every build.
+- [x] T015 Host proof TC-AUTH-09 (tests/host/test_smp_f4.py):
+      captured exchanges through the spec, stock-clobber, and
+      patched models; vendored-source and blob-pin checks; full
+      host suite green.
+- [ ] T016 Build 10 (build 9 content + patch 0001), signed and
+      catalogued in the tower staging catalog with ELF/map
+      retained; full bench gate re-run on the signed bytes
+      (pairing + all bonded legs + regressions) per
+      BUILD10-GATE-2026-12-22.md. No OTA; the board ends back
+      on build 6. (In progress; closes when the gate record is
+      filed.)

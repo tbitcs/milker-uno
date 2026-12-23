@@ -15,3 +15,4 @@ g++ -std=c++17 -Wall -Wextra -Werror -O2 -o /tmp/test_milker_fault tests/host/te
 python3 tests/host/test_release.py
 python3 tests/host/test_consistency.py
 python3 tests/host/test_valve_timestamp.py
+python3 tests/host/test_smp_f4.py
