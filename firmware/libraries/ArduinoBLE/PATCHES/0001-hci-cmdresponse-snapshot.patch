@@ -1,0 +1,40 @@
+--- a/src/utility/HCI.h
++++ b/src/utility/HCI.h
+@@ -155,6 +155,16 @@
+   int _cmdCompleteStatus;
+   uint8_t _cmdResponseLen;
+   uint8_t* _cmdResponse;
++  // MILKER-UNO PATCH 0001 (spec 005): snapshot storage for command
++  // complete return parameters. Upstream _cmdResponse pointed into
++  // _recvBuffer, which the same poll() drain that completes a
++  // sendCommand() overwrites with the next inbound packet before the
++  // caller reads the result (this corrupted SMP f4 confirm values:
++  // leEncrypt() read ATT traffic as its ciphertext). The event
++  // handler now copies the parameters here and points _cmdResponse
++  // at this buffer. Sized to the largest return-parameter block an
++  // event in _recvBuffer can carry (255 - 2 header - 4 CmdComplete).
++  uint8_t _cmdResponseData[249];
+ 
+   uint8_t _maxPkt;
+   uint8_t _pendingPkt;
+--- a/src/utility/HCI.cpp
++++ b/src/utility/HCI.cpp
+@@ -997,7 +997,17 @@
+     _cmdCompleteOpcode = cmdCompleteHeader->opcode;
+     _cmdCompleteStatus = cmdCompleteHeader->status;
+     _cmdResponseLen = pdata[1] - sizeof(CmdComplete);
+-    _cmdResponse = &pdata[sizeof(HCIEventHdr) + sizeof(CmdComplete)];
++    // MILKER-UNO PATCH 0001 (spec 005): snapshot the return
++    // parameters into _cmdResponseData instead of pointing into
++    // _recvBuffer. poll() keeps draining the transport after this
++    // event is handled, so the next inbound packet overwrites
++    // _recvBuffer before sendCommand()'s caller (e.g. leEncrypt,
++    // leRand) reads _cmdResponse; the snapshot is immune to that.
++    if (_cmdResponseLen > sizeof(_cmdResponseData)) {
++      _cmdResponseLen = sizeof(_cmdResponseData);
++    }
++    memcpy(_cmdResponseData, &pdata[sizeof(HCIEventHdr) + sizeof(CmdComplete)], _cmdResponseLen);
++    _cmdResponse = _cmdResponseData;
+ 
+   }
+   else if (eventHdr->evt == EVT_CMD_STATUS)

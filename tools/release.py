@@ -175,6 +175,35 @@ def check_ram_symbols(out_dir):
 DRIVER_BLOB_OIDS = {"r_flash_lp_cf.c": "00b376fc2237c0dffd00b05f2a04264279aabfff",
                     "r_flash_lp_cf.h": "d7142f6fc2ea696aacde952af19306c7144a7fb4"}
 
+# Vendored ArduinoBLE (spec 005 amendment, build 10): the build uses
+# the pinned copy under firmware/libraries, never the sketchbook
+# install. The tree is upstream LIB_PIN except the reviewable patch
+# set in its PATCHES/ folder; the two patched files are pinned here
+# by Git blob OID, the same mechanism as the code-flash driver
+# above. Checked on every build, not only the OTA gate: pairing is
+# product behaviour in every configuration (spec 005 R-6).
+VENDORED_BLE_DIR = REPO / "firmware" / "libraries" / "ArduinoBLE"
+BLE_PATCH_BLOB_OIDS = {"src/utility/HCI.cpp": "fb0d21bc9c2546332b988ecff5ee82ad9d5fd9c4",
+                       "src/utility/HCI.h": "527d9f2b3df5e9737e73528ccdf5c32afa65cc22"}
+
+def check_vendored_ble():
+    lib = VENDORED_BLE_DIR
+    if not lib.is_dir(): die(f"vendored ArduinoBLE missing at {lib}")
+    props = (lib / "library.properties").read_text() if (lib / "library.properties").is_file() else ""
+    if not re.search(rf"^version={re.escape(LIB_PIN)}\s*$", props, re.M):
+        die(f"vendored ArduinoBLE is not the pinned {LIB_PIN} (library.properties)")
+    if not (lib / "PATCHES" / "0001-hci-cmdresponse-snapshot.patch").is_file():
+        die("vendored ArduinoBLE patch record missing (PATCHES/0001-...)")
+    for name, oid in BLE_PATCH_BLOB_OIDS.items():
+        path = lib / name
+        if not path.is_file() or path.is_symlink():
+            die(f"vendored ArduinoBLE {name} missing or a symlink; refusing")
+        data = path.read_bytes()
+        got = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        if got != oid:
+            die(f"vendored ArduinoBLE {name} differs from the reviewed patched blob; refusing")
+    print(f"vendored ArduinoBLE {LIB_PIN} + patch 0001 verified (blob pins)")
+
 def build(args, out_dir):
     sketch = REPO / "firmware/milker_uno_r4"
     if (sketch / "milker_build_config.h").exists():
@@ -196,6 +225,7 @@ def build(args, out_dir):
                 die(f"code-flash driver {name} differs from the reviewed Git blob; refusing")
     cli = arduino_cli()
     if not args.allow_unpinned: check_pins(cli)
+    check_vendored_ble()
     v = parse_version(args.version); bid = check_build_id(args.build_id)
     cfg_dir = out_dir.parent / (out_dir.name + "-config")
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +241,7 @@ def build(args, out_dir):
     flags = [f"-I{cfg_dir}"]
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [cli, "compile", "--fqbn", FQBN, "--clean", "--output-dir", str(out_dir),
+           "--libraries", str(REPO / "firmware" / "libraries"),
            "--build-property", "build.extra_flags=" + " ".join(flags),
            str(REPO / "firmware/milker_uno_r4")]
     r = subprocess.run(cmd, capture_output=True, text=True)
