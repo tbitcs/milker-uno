@@ -26,10 +26,19 @@
 - [x] T009 EdgeLab client branch: bridge reboot operation +
       typed-error coverage + fake + tests. Not deployed until
       the flash pass.
-- [ ] T010 Flash build 8 OTA and run TC-AUTH-08 +
+- [x] T010 Flash build 8 OTA and run TC-AUTH-08 +
       TC-REBOOT-09 on air (owner-approved bench operation
       2026-12-22); records in both repos; spec 005 T012 closed
       by the same evidence.
+      CLOSED 2026-12-23 (specs/005-ble-authentication/
+      FLASH11-OTA-2026-12-23.md): the flash vehicle became
+      build 11 (build 8 faulted on connection; builds 9/10
+      were bench-gate stages). The owner approved the build
+      11 OTA on 2026-12-23 04:14 EST; TC-REBOOT-09's on-air
+      legs passed on the flashed device (empty-table REBOOT
+      reset in phase A; bonded REBOOT with post-reset
+      re-encryption and no window in phase D; stranger
+      refusal legs proven on these bytes at the bench gate).
       NOTE 2026-12-22 (BUILD9-GATE-2026-12-22.md): the build 8
       OTA was superseded by the build 9 bench gate. On build 9,
       TC-REBOOT-09's empty-table leg PASS (unpaired REBOOT,

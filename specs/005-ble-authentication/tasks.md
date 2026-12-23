@@ -30,8 +30,17 @@
       typed link error + unit tests. Not deployed.
 - [x] T011 BUILD-RECORD.md (results + flash plan + rollback
       position); spec claims updated to the evidence.
-- [ ] T012 OWNER (later, separate decision): flash build 7 and run
+- [x] T012 OWNER (later, separate decision): flash build 7 and run
       TC-AUTH-08 on-air proof. NOT part of this build.
+      CLOSED 2026-12-23 (FLASH11-OTA-2026-12-23.md, this
+      folder): the owner approved the OTA flash of the
+      successor build 11 on 2026-12-23 04:14 EST; the flash
+      and the TC-AUTH-08 on-air legs (phases A/C/D) passed on
+      the flashed device, pairing completed inside the
+      first-boot window with the bond stored on-device
+      (bonds=1). Only the true-power-cycle leg remains owed
+      opportunistically (not host-achievable; recorded in the
+      flash record, does not block closure).
       NOTE 2026-12-22 (build 9 gate, specs/006-reboot-command/
       BUILD9-GATE-2026-12-22.md): build 7 superseded by build 9.
       TC-AUTH-08 unpaired legs PASS on build 9; the pairing leg
