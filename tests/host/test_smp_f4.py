@@ -208,6 +208,15 @@ chk('vendored HCI.h declares the snapshot buffer',
     'uint8_t _cmdResponseData[249];' in hci_h)
 chk('patch record present',
     (LIB / 'PATCHES/0001-hci-cmdresponse-snapshot.patch').is_file())
+# Patch 0002: the LTK store must fire at pairing completion (the
+# encryption-change pairing branch), not only on the peer's
+# Identity Address distribution, which BlueZ-class centrals never
+# send (build 10 gate: pairing completed, bonds stayed 0).
+chk('vendored HCI.cpp stores LTK at pairing completion (patch 0002)',
+    '_storeLTK(&peerAddr[1], LTK);' in hci_cpp
+    and 'ATT.getPeerAddrWithType(encryptionChange->connectionHandle, peerAddr)' in hci_cpp)
+chk('patch 0002 record present',
+    (LIB / 'PATCHES/0002-hci-ltk-store-at-pairing-completion.patch').is_file())
 rel = (R / 'tools/release.py').read_text()
 for name in ('src/utility/HCI.cpp', 'src/utility/HCI.h'):
     data = (LIB / name).read_bytes()

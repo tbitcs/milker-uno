@@ -1,0 +1,32 @@
+--- a/src/utility/HCI.cpp
++++ b/src/utility/HCI.cpp
+@@ -956,6 +956,29 @@
+           Serial.println("We would like to use LTK to generate BR/EDR // not implemented");
+ #endif
+         }
++        // MILKER-UNO PATCH 0002 (spec 005): persist the bond here,
++        // at pairing completion. Upstream stores the LTK only in
++        // the Identity Address distribution handler
++        // (L2CAPSignaling), but a central that negotiates no
++        // initiator IdKey distribution never sends that message:
++        // BlueZ with a public address offers initiator distribution
++        // 0x0d (no IdKey), this stack's pairing response forces
++        // 0x02 for both fields, and the negotiated initiator
++        // distribution is therefore 0x00. The result was a pairing
++        // that completed but was never stored, so no bond survived
++        // a reset. In LE Secure Connections the LTK is derived
++        // (f5, already in HCI.LTK), not distributed; store it
++        // under the connection's peer address, the same key the
++        // LTK-request handler looks up (&peerAddr[1] from
++        // ATT.getPeerAddrWithType). Centrals that do distribute
++        // identity store the same record again via the original
++        // path (upsert, same key and order).
++        if (_storeLTK != 0) {
++          uint8_t peerAddr[7];
++          if (ATT.getPeerAddrWithType(encryptionChange->connectionHandle, peerAddr)) {
++            _storeLTK(&peerAddr[1], LTK);
++          }
++        }
+       }else{
+ #ifdef _BLE_TRACE_
+         Serial.println("Reconnection, not pairing so no keys");

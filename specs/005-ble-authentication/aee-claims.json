@@ -127,6 +127,7 @@
    "evidence": [
     "tests/host/test_smp_f4.py TC-AUTH-09: spec f4 matches the expected confirm for both captured exchanges; the stock model with the _recvBuffer overwrite reproduces both transmitted wrong confirms byte for byte; the patched model matches spec",
     "firmware/libraries/ArduinoBLE/PATCHES/0001-hci-cmdresponse-snapshot.patch (2 files, command-complete snapshot only) applied to vendored upstream 2.1.1, round-trip verified against pristine",
+    "firmware/libraries/ArduinoBLE/PATCHES/0002-hci-ltk-store-at-pairing-completion.patch: build 10 gate btmon trace shows BlueZ's negotiated initiator key distribution is 0x00 (request 0x0d AND the stack's forced 0x02 response), so the upstream Identity-Address-triggered LTK store never fires and bonds never persist; patch 0002 stores the f5-derived LTK at pairing completion under the connection peer address",
     "tools/release.py check_vendored_ble: version pin + Git blob OID pins for the two patched files, enforced on every build; compile uses --libraries firmware/libraries",
     "Linux net/bluetooth/smp.c smp_f4/aes_cmac semantics as the independent spec reference for the confirm computation"
    ],

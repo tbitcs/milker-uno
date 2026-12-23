@@ -62,10 +62,22 @@
       captured exchanges through the spec, stock-clobber, and
       patched models; vendored-source and blob-pin checks; full
       host suite green.
-- [ ] T016 Build 10 (build 9 content + patch 0001), signed and
+- [x] T016 Build 10 (build 9 content + patch 0001), signed and
       catalogued in the tower staging catalog with ELF/map
-      retained; full bench gate re-run on the signed bytes
-      (pairing + all bonded legs + regressions) per
-      BUILD10-GATE-2026-12-22.md. No OTA; the board ends back
-      on build 6. (In progress; closes when the gate record is
-      filed.)
+      retained; bench gate per BUILD10-GATE-2026-12-22.md:
+      pairing COMPLETES on the signed bytes (the confirm defect
+      is fixed on-air, twice, numeric comparison with MGMT user
+      confirmation traced), all unpaired/regression legs pass,
+      but the persistence leg FAILED: the device stored no bond
+      (bonds=0), convicting the second defect fixed in T017.
+      No OTA; the board ends back on build 6.
+- [ ] T017 Patch 0002 (LTK stored at pairing completion, not
+      only on the peer's Identity Address distribution) and
+      build 11 (build 10 content + patches 0001/0002), signed
+      and catalogued with ELF/map retained; full bench gate
+      re-run on the signed build 11 bytes: pairing, bond
+      persisted on the device (bonds=1), every bonded leg
+      (TC-AUTH-08 C/D/G, bridge bonded, TC-REBOOT-09 bonded
+      legs), regressions. Record: BUILD10-GATE-2026-12-22.md
+      (build 11 sections). No OTA; the board ends back on
+      build 6. (In progress.)

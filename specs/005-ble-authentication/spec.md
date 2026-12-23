@@ -234,6 +234,24 @@ handling are untouched. A future library upgrade re-bases the
 patch set (and re-runs TC-AUTH-09) rather than silently dropping
 it.
 
+Build 10's gate then convicted a second defect in the same
+responder path (patch 0002): pairing completed (BlueZ bonded,
+twice) but the device stored no bond (`bonds=0` on the bench
+console), so no bond could survive a reset and R-2's
+persistence promise failed. Upstream stores the LTK only in
+the Identity Address distribution handler, but a central that
+negotiates no initiator IdKey distribution never sends that
+message: BlueZ with a public address offers initiator
+distribution 0x0d (no IdKey), the stack's pairing response
+forces 0x02 for both fields, and the negotiated initiator
+distribution is therefore 0x00 (btmon-traced). In LE Secure
+Connections the LTK is derived (f5), not distributed. Patch
+0002 stores it at pairing completion (the encryption-change
+handler's pairing branch) under the connection's peer address,
+the same key the LTK-request handler looks up. The pairing
+response's key-distribution fields are deliberately unchanged
+(see PATCHES/README.md).
+
 - TC-AUTH-09 (host) The two captured pairing exchanges, fed
   through (a) the spec f4 computation, (b) the stock model with
   the `_recvBuffer` overwrite, and (c) the patched model:

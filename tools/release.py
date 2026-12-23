@@ -183,7 +183,7 @@ DRIVER_BLOB_OIDS = {"r_flash_lp_cf.c": "00b376fc2237c0dffd00b05f2a04264279aabfff
 # above. Checked on every build, not only the OTA gate: pairing is
 # product behaviour in every configuration (spec 005 R-6).
 VENDORED_BLE_DIR = REPO / "firmware" / "libraries" / "ArduinoBLE"
-BLE_PATCH_BLOB_OIDS = {"src/utility/HCI.cpp": "fb0d21bc9c2546332b988ecff5ee82ad9d5fd9c4",
+BLE_PATCH_BLOB_OIDS = {"src/utility/HCI.cpp": "0697f849c1a675792033bfaf0a5056bf6cf6a868",
                        "src/utility/HCI.h": "527d9f2b3df5e9737e73528ccdf5c32afa65cc22"}
 
 def check_vendored_ble():
@@ -192,8 +192,10 @@ def check_vendored_ble():
     props = (lib / "library.properties").read_text() if (lib / "library.properties").is_file() else ""
     if not re.search(rf"^version={re.escape(LIB_PIN)}\s*$", props, re.M):
         die(f"vendored ArduinoBLE is not the pinned {LIB_PIN} (library.properties)")
-    if not (lib / "PATCHES" / "0001-hci-cmdresponse-snapshot.patch").is_file():
-        die("vendored ArduinoBLE patch record missing (PATCHES/0001-...)")
+    for patch in ("0001-hci-cmdresponse-snapshot.patch",
+                  "0002-hci-ltk-store-at-pairing-completion.patch"):
+        if not (lib / "PATCHES" / patch).is_file():
+            die(f"vendored ArduinoBLE patch record missing (PATCHES/{patch})")
     for name, oid in BLE_PATCH_BLOB_OIDS.items():
         path = lib / name
         if not path.is_file() or path.is_symlink():
@@ -202,7 +204,7 @@ def check_vendored_ble():
         got = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
         if got != oid:
             die(f"vendored ArduinoBLE {name} differs from the reviewed patched blob; refusing")
-    print(f"vendored ArduinoBLE {LIB_PIN} + patch 0001 verified (blob pins)")
+    print(f"vendored ArduinoBLE {LIB_PIN} + patches 0001/0002 verified (blob pins)")
 
 def build(args, out_dir):
     sketch = REPO / "firmware/milker_uno_r4"

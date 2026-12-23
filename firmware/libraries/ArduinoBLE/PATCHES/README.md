@@ -30,3 +30,30 @@ into a dedicated member buffer (`_cmdResponseData`) at event time
 and points `_cmdResponse` at the snapshot. No other behaviour
 changes; the SMP f4 formula, key handling, and coordinate handling
 were verified spec-correct and are untouched.
+
+## 0002-hci-ltk-store-at-pairing-completion.patch (spec 005, 2026-12-22)
+
+Second defect in the same responder path, convicted by the build
+10 bench gate: pairing completed (BlueZ bonded) but the device
+stored no bond (`bonds=0`), so no bond could survive a reset.
+Upstream stores the LTK only in the Identity Address distribution
+handler (`L2CAPSignaling`), but a central that negotiates no
+initiator IdKey distribution never sends that message: BlueZ with
+a public address offers initiator distribution 0x0d (no IdKey),
+this stack's pairing response forces 0x02 for both fields, and
+the negotiated initiator distribution is therefore 0x00 (traced
+in btmon, build 10 gate). In LE Secure Connections the LTK is
+derived (f5), not distributed, so the store belongs at pairing
+completion.
+
+Fix: in the HCI encryption-change handler's pairing branch, after
+the local key distribution, call the registered `_storeLTK` with
+the derived LTK (`HCI.LTK`) under the connection's peer address,
+the same key the LTK-request handler looks up
+(`ATT.getPeerAddrWithType`, `&peerAddr[1]`). Centrals that do
+distribute identity store the same record again through the
+original path (upsert, same key and byte order). The pairing
+response's key-distribution fields are deliberately NOT changed:
+claiming responder distribution bits the stack does not implement
+(EncKey/Sign/LinkKey) would be a broader interop change than the
+defect requires.
